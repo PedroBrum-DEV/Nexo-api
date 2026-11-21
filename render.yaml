@@ -34,7 +34,7 @@ services:
       - key: AI_PROVIDER
         value: groq
       - key: GROQ_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-120b   # o llama-3.3-70b-versatile foi desligado pela Groq em 16/08/2026
       - key: WA_PROVIDER         # simulated = sem WhatsApp real (testes pelo app). Troque para evolution quando a Evolution API estiver no ar
         value: simulated
       - key: DEFAULT_PLAN        # período de testes: todos os recursos liberados
