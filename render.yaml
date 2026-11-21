@@ -1,5 +1,6 @@
 # Render Blueprint: nexo-back (Docker). Painel do Render > New > Blueprint > aponte para este repositório.
 # Os valores com sync: false são pedidos por você no painel (segredos nunca entram no Git).
+# Depois, em Environment, acrescente à mão quando precisar: CORS_ORIGINS (endereço da Vercel), RESEND_API_KEY + MAIL_FROM (e-mail), ANTHROPIC_API_KEY (+ AI_PROVIDER=anthropic).
 services:
   - type: web
     name: nexo-api
@@ -25,15 +26,7 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_KEY  # chave SECRETA (service_role) do Supabase
         sync: false
-      - key: CORS_ORIGINS        # endereço da Vercel, ex.: https://nexo-seuapp.vercel.app (sem barra no fim). Preencha depois de publicar o front.
-        sync: false
       - key: GROQ_API_KEY        # IA grátis para o período de testes (console.groq.com)
-        sync: false
-      - key: ANTHROPIC_API_KEY   # opcional; para usar, troque AI_PROVIDER para anthropic
-        sync: false
-      - key: RESEND_API_KEY      # e-mail (recuperação de senha). Sem ele, o código vai só para o log
-        sync: false
-      - key: MAIL_FROM           # ex.: Nexo <nao-responda@seudominio.com.br>, com o domínio verificado no Resend
         sync: false
       # --- fixos ---
       - key: JAVA_TOOL_OPTIONS   # o plano gratuito tem 512 MB: limita a memória do Java para o Render não matar o processo
