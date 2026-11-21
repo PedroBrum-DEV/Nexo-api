@@ -1,0 +1,2383 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Nexo API",
+  "version": "1.0.0",
+  "description": "Erros vêm como { \"error\": \"mensagem\" }. Rotas com cadeado exigem Authorization: Bearer <token>."
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "bearerFormat": "JWT"
+   }
+  }
+ },
+ "paths": {
+  "/health": {
+   "get": {
+    "tags": [
+     "Operação"
+    ],
+    "summary": "Servidor no ar",
+    "responses": {
+     "200": {
+      "description": "ok"
+     }
+    }
+   }
+  },
+  "/openapi.json": {
+   "get": {
+    "tags": [
+     "Operação"
+    ],
+    "summary": "Esta documentação (OpenAPI 3)",
+    "responses": {
+     "200": {
+      "description": "JSON"
+     }
+    }
+   }
+  },
+  "/health/ready": {
+   "get": {
+    "tags": [
+     "Operação"
+    ],
+    "summary": "Pronto para receber tráfego (banco gravável)",
+    "responses": {
+     "200": {
+      "description": "pronto"
+     },
+     "503": {
+      "description": "não pronto"
+     }
+    }
+   }
+  },
+  "/metrics": {
+   "get": {
+    "tags": [
+     "Operação"
+    ],
+    "summary": "Métricas Prometheus (exige METRICS_TOKEN como Bearer; sem token configurado responde 404)",
+    "responses": {
+     "200": {
+      "description": "texto Prometheus"
+     },
+     "404": {
+      "description": "desligado ou token errado"
+     }
+    }
+   }
+  },
+  "/api/areas": {
+   "get": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Áreas de trabalho (rótulos, regras, ferramentas e modelo de instruções)",
+    "responses": {
+     "200": {
+      "description": "mapa id → área"
+     }
+    }
+   }
+  },
+  "/api/auth/register": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Cria a conta",
+    "responses": {
+     "201": {
+      "description": "{ token, user }"
+     },
+     "400": {
+      "description": "dados inválidos"
+     },
+     "409": {
+      "description": "documento ou e-mail já cadastrado"
+     },
+     "429": {
+      "description": "muitos cadastros"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "description": "cpf ou cnpj"
+         },
+         "document": {
+          "type": "string",
+          "description": "CPF ou CNPJ"
+         },
+         "name": {
+          "type": "string",
+          "description": "nome e sobrenome"
+         },
+         "company": {
+          "type": "string",
+          "description": "obrigatório para CNPJ"
+         },
+         "email": {
+          "type": "string"
+         },
+         "birthDate": {
+          "type": "string",
+          "description": "AAAA-MM-DD, 18+"
+         },
+         "password": {
+          "type": "string",
+          "description": "8+ caracteres com letras e números"
+         }
+        },
+        "required": [
+         "type",
+         "document",
+         "name",
+         "email",
+         "birthDate",
+         "password"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/login": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Entra; 5 erros bloqueiam a conta por 15 minutos",
+    "responses": {
+     "200": {
+      "description": "{ token, user }"
+     },
+     "401": {
+      "description": "credenciais erradas"
+     },
+     "429": {
+      "description": "bloqueada ou muitas tentativas"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "document": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         },
+         "device": {
+          "type": "string",
+          "description": "nome do aparelho"
+         }
+        },
+        "required": [
+         "document",
+         "password"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/refresh": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Renova o token da sessão atual",
+    "responses": {
+     "200": {
+      "description": "{ token, user }"
+     },
+     "401": {
+      "description": "sessão inválida"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/password": {
+   "put": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Troca a senha (derruba as outras sessões e avisa por e-mail)",
+    "responses": {
+     "204": {
+      "description": "trocada"
+     },
+     "400": {
+      "description": "senha fraca"
+     },
+     "403": {
+      "description": "senha atual errada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "currentPassword": {
+          "type": "string"
+         },
+         "newPassword": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "currentPassword",
+         "newPassword"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/forgot": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Envia o código de recuperação por e-mail (resposta igual exista a conta ou não)",
+    "responses": {
+     "200": {
+      "description": "{ ok: true }"
+     },
+     "429": {
+      "description": "limite"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "email"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/forgot/verify": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Confere o código de 6 números (10 min, 5 tentativas)",
+    "responses": {
+     "200": {
+      "description": "{ resetToken }"
+     },
+     "400": {
+      "description": "código inválido"
+     },
+     "429": {
+      "description": "tentativas esgotadas"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string"
+         },
+         "code": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "email",
+         "code"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/reset": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Define a nova senha com o token de uso único",
+    "responses": {
+     "204": {
+      "description": "redefinida"
+     },
+     "400": {
+      "description": "token inválido ou senha fraca"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "resetToken": {
+          "type": "string"
+         },
+         "newPassword": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "resetToken",
+         "newPassword"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/me": {
+   "get": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Dados da conta",
+    "responses": {
+     "200": {
+      "description": "usuário"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/sessions": {
+   "get": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Aparelhos conectados",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/sessions/{id}": {
+   "delete": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Encerra uma sessão",
+    "responses": {
+     "204": {
+      "description": "encerrada"
+     },
+     "404": {
+      "description": "não encontrada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/sessions/revoke-others": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Encerra as outras sessões",
+    "responses": {
+     "204": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/sessions/revoke-all": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Encerra todas as sessões",
+    "responses": {
+     "204": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/account": {
+   "delete": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Apaga a conta e todos os dados (LGPD)",
+    "responses": {
+     "204": {
+      "description": "apagada"
+     },
+     "403": {
+      "description": "senha errada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "password": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "password"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/account/export": {
+   "get": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Exporta os dados da conta em JSON",
+    "responses": {
+     "200": {
+      "description": "cópia dos dados, sem senha e sem segredos"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/auth/avatar": {
+   "put": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Define a foto (data URI até 320 px) ou um avatar pronto",
+    "responses": {
+     "200": {
+      "description": "{ avatar }"
+     },
+     "400": {
+      "description": "inválido"
+     },
+     "413": {
+      "description": "grande demais"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "kind": {
+          "type": "string",
+          "description": "photo ou preset"
+         },
+         "uri": {
+          "type": "string",
+          "description": "data:image/(png|jpeg|webp);base64,…"
+         },
+         "id": {
+          "type": "string",
+          "description": "id do avatar pronto"
+         }
+        },
+        "required": [
+         "kind"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Remove o avatar",
+    "responses": {
+     "204": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/me/onboarding": {
+   "get": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Progresso dos primeiros passos",
+    "responses": {
+     "200": {
+      "description": "{ dismissed, tested }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "put": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Atualiza o progresso dos primeiros passos",
+    "responses": {
+     "200": {
+      "description": "atualizado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "dismissed": {
+          "type": "boolean"
+         },
+         "tested": {
+          "type": "object",
+          "description": "mapa agentId → true"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/me/notifications": {
+   "get": {
+    "tags": [
+     "Avisos"
+    ],
+    "summary": "Preferências de aviso",
+    "responses": {
+     "200": {
+      "description": "{ email, push }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "put": {
+    "tags": [
+     "Avisos"
+    ],
+    "summary": "Liga ou desliga avisos por e-mail e push",
+    "responses": {
+     "200": {
+      "description": "preferências"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "boolean"
+         },
+         "push": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/me/push-token": {
+   "post": {
+    "tags": [
+     "Avisos"
+    ],
+    "summary": "Registra o aparelho para push (token do Expo)",
+    "responses": {
+     "204": {
+      "description": "ok"
+     },
+     "400": {
+      "description": "token inválido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string",
+          "description": "ExponentPushToken[…]"
+         }
+        },
+        "required": [
+         "token"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Avisos"
+    ],
+    "summary": "Remove o aparelho do push",
+    "responses": {
+     "204": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "token": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "token"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/notifications": {
+   "get": {
+    "tags": [
+     "Avisos"
+    ],
+    "summary": "Avisos recentes",
+    "responses": {
+     "200": {
+      "description": "{ unread, items }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "unread",
+      "in": "query",
+      "required": false,
+      "description": "1 para só os não lidos",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/notifications/read": {
+   "post": {
+    "tags": [
+     "Avisos"
+    ],
+    "summary": "Marca avisos como lidos (sem ids = todos)",
+    "responses": {
+     "204": {
+      "description": "ok"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "ids": {
+          "type": "array",
+          "description": "ids dos avisos"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents": {
+   "get": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Seus agentes",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Cria um agente",
+    "responses": {
+     "201": {
+      "description": "agente"
+     },
+     "400": {
+      "description": "dados inválidos"
+     },
+     "409": {
+      "description": "limite de agentes"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "area": {
+          "type": "string",
+          "description": "id de /api/areas"
+         },
+         "prompt": {
+          "type": "string",
+          "description": "instruções do negócio"
+         },
+         "company": {
+          "type": "string"
+         },
+         "contact": {
+          "type": "string"
+         },
+         "slots": {
+          "type": "object",
+          "description": "{ days, start, end, step } (obrigatório em áreas de agenda)"
+         },
+         "closeHolidays": {
+          "type": "boolean"
+         },
+         "exceptions": {
+          "type": "array",
+          "description": "[{ date, closed, start, end, note }]"
+         },
+         "reminders": {
+          "type": "object",
+          "description": "{ enabled, hoursBefore }"
+         },
+         "meetings": {
+          "type": "object",
+          "description": "{ enabled, link }: reuniões por vídeo; link = sala fixa (https) usada se o Google Agenda não estiver ligado"
+         }
+        },
+        "required": [
+         "name",
+         "area",
+         "prompt"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}": {
+   "put": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Edita o agente (só os campos enviados); mudar o prompt cria uma versão",
+    "responses": {
+     "200": {
+      "description": "agente"
+     },
+     "404": {
+      "description": "não encontrado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "prompt": {
+          "type": "string"
+         },
+         "note": {
+          "type": "string",
+          "description": "nota da versão"
+         },
+         "company": {
+          "type": "string"
+         },
+         "contact": {
+          "type": "string"
+         },
+         "slots": {
+          "type": "object"
+         },
+         "closeHolidays": {
+          "type": "boolean"
+         },
+         "exceptions": {
+          "type": "array"
+         },
+         "reminders": {
+          "type": "object"
+         },
+         "meetings": {
+          "type": "object",
+          "description": "{ enabled, link }"
+         },
+         "ignoreNumbers": {
+          "type": "array",
+          "description": "telefones que o agente não atende"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Apaga o agente e tudo que é dele",
+    "responses": {
+     "204": {
+      "description": "apagado"
+     },
+     "404": {
+      "description": "não encontrado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/connect": {
+   "post": {
+    "tags": [
+     "WhatsApp"
+    ],
+    "summary": "Gera o QR code",
+    "responses": {
+     "200": {
+      "description": "{ qr } (data URI)"
+     },
+     "502": {
+      "description": "provedor fora do ar"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/connection": {
+   "get": {
+    "tags": [
+     "WhatsApp"
+    ],
+    "summary": "Estado da conexão",
+    "responses": {
+     "200": {
+      "description": "{ state, phone }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/disconnect": {
+   "post": {
+    "tags": [
+     "WhatsApp"
+    ],
+    "summary": "Desconecta e pausa",
+    "responses": {
+     "200": {
+      "description": "{ ok }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/status": {
+   "post": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Inicia ou pausa o atendimento",
+    "responses": {
+     "200": {
+      "description": "agente"
+     },
+     "409": {
+      "description": "WhatsApp não conectado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "status": {
+          "type": "string",
+          "description": "active ou paused"
+         }
+        },
+        "required": [
+         "status"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/versions": {
+   "get": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Histórico das instruções",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/versions/{vid}/restore": {
+   "post": {
+    "tags": [
+     "Agentes"
+    ],
+    "summary": "Volta a uma versão (vira versão nova)",
+    "responses": {
+     "200": {
+      "description": "agente"
+     },
+     "404": {
+      "description": "não encontrada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "vid",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/simulate-incoming": {
+   "post": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Simula um cliente escrevendo pelo WhatsApp",
+    "responses": {
+     "200": {
+      "description": "{ parts }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "from": {
+          "type": "string",
+          "description": "telefone"
+         },
+         "name": {
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         },
+         "kind": {
+          "type": "string",
+          "description": "audio ou image"
+         },
+         "mime": {
+          "type": "string"
+         },
+         "base64": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "from"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/chat": {
+   "post": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Testa o agente no painel",
+    "responses": {
+     "200": {
+      "description": "{ parts, handoff }"
+     },
+     "429": {
+      "description": "limite"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "tenantId": {
+          "type": "string",
+          "description": "id do agente"
+         },
+         "conversationId": {
+          "type": "string"
+         },
+         "message": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "tenantId",
+         "message"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/conversations": {
+   "get": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Conversas de todos os agentes, com busca e filtros",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "400": {
+      "description": "filtro inválido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "description": "texto (sem acento)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "outcome",
+      "in": "query",
+      "required": false,
+      "description": "andamento|agendou|registro|resolvida",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "handoff",
+      "in": "query",
+      "required": false,
+      "description": "1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agentId",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "query",
+      "required": false,
+      "description": "all inclui testes",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "1–200",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/conversations": {
+   "get": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Conversas de um agente (mesmos filtros)",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "404": {
+      "description": "agente não encontrado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "outcome",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "handoff",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "channel",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/conversations/{id}": {
+   "get": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Mensagens da conversa, com as ações da IA",
+    "responses": {
+     "200": {
+      "description": "conversa"
+     },
+     "404": {
+      "description": "não encontrada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/conversations/{id}/handoff": {
+   "post": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Assume a conversa (o agente pausa nela) ou devolve ao agente",
+    "responses": {
+     "200": {
+      "description": "{ id, handoff }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "on": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "on"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/conversations/{id}/reply": {
+   "post": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Responde como atendente humano (só com a conversa assumida)",
+    "responses": {
+     "200": {
+      "description": "{ ok }"
+     },
+     "409": {
+      "description": "assuma antes"
+     },
+     "502": {
+      "description": "WhatsApp fora do ar"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "text"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/requests": {
+   "get": {
+    "tags": [
+     "Painel"
+    ],
+    "summary": "Registros para a equipe",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "open ou done",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agentId",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/requests/{id}": {
+   "patch": {
+    "tags": [
+     "Painel"
+    ],
+    "summary": "Resolve ou reabre um registro",
+    "responses": {
+     "200": {
+      "description": "registro"
+     },
+     "404": {
+      "description": "não encontrado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "status": {
+          "type": "string",
+          "description": "open ou done"
+         }
+        },
+        "required": [
+         "status"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/stats/weekly": {
+   "get": {
+    "tags": [
+     "Painel"
+    ],
+    "summary": "Agendamentos, conversas, serviços e horários mais procurados por semana",
+    "responses": {
+     "200": {
+      "description": "{ weeks, services, totals }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "weeks",
+      "in": "query",
+      "required": false,
+      "description": "1–26 (padrão 8)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agentId",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/appointments": {
+   "get": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Agenda da conta: atendimentos e reuniões marcados pelos agentes, com dia, horário e link da chamada (padrão: de hoje a 90 dias, só os marcados)",
+    "responses": {
+     "200": {
+      "description": "{ items, total, withoutLink }"
+     },
+     "400": {
+      "description": "filtro inválido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "booked (padrão), cancelled ou all",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "required": false,
+      "description": "reuniao ou atendimento",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "agentId",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/plans": {
+   "get": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Catálogo de planos (preço em centavos, limites e recursos)",
+    "responses": {
+     "200": {
+      "description": "lista de planos"
+     }
+    }
+   }
+  },
+  "/api/plan": {
+   "get": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Plano atual da conta e uso do mês (agentes, conversas, percentual, status ok|warning|over)",
+    "responses": {
+     "200": {
+      "description": "plano e uso"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Troca de plano. Reduzir é sempre permitido se o uso couber; subir exige PLAN_CHANGE_MODE=self, senão fale com a equipe",
+    "responses": {
+     "200": {
+      "description": "plano e uso"
+     },
+     "400": {
+      "description": "plano desconhecido"
+     },
+     "403": {
+      "description": "subir de plano exige a equipe"
+     },
+     "409": {
+      "description": "mesmo plano ou agentes demais para o plano novo"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "plan": {
+          "type": "string",
+          "description": "id do plano"
+         }
+        },
+        "required": [
+         "plan"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/admin/plan": {
+   "post": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Define o plano de uma conta (cabeçalho x-admin-token = ADMIN_TOKEN; sem token configurado responde 404)",
+    "responses": {
+     "200": {
+      "description": "plano e uso"
+     },
+     "404": {
+      "description": "desligado, token errado ou conta inexistente"
+     },
+     "409": {
+      "description": "mesmo plano ou agentes demais"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "document": {
+          "type": "string",
+          "description": "CPF/CNPJ da conta"
+         },
+         "plan": {
+          "type": "string",
+          "description": "id do plano"
+         }
+        },
+        "required": [
+         "document",
+         "plan"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/usage": {
+   "get": {
+    "tags": [
+     "Painel"
+    ],
+    "summary": "Consumo de IA do mês, limite e custo estimado",
+    "responses": {
+     "200": {
+      "description": "consumo"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/export/{file}": {
+   "get": {
+    "tags": [
+     "Painel"
+    ],
+    "summary": "Baixa CSV: conversations.csv, appointments.csv, leads.csv ou requests.csv",
+    "responses": {
+     "200": {
+      "description": "CSV (UTF-8 com BOM, separador ;)"
+     },
+     "404": {
+      "description": "exportação desconhecida"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "file",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/calendar/ics-link": {
+   "get": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Link do calendário (assine no Google Agenda, Outlook ou Apple)",
+    "responses": {
+     "200": {
+      "description": "{ url }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/calendar/ics-link/rotate": {
+   "post": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Gera um link novo e invalida o antigo",
+    "responses": {
+     "200": {
+      "description": "{ url }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/calendar/{file}": {
+   "get": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Feed ICS (o nome é TOKEN.ics)",
+    "responses": {
+     "200": {
+      "description": "text/calendar"
+     },
+     "404": {
+      "description": "token inválido"
+     }
+    },
+    "parameters": [
+     {
+      "name": "file",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/integrations/webhook": {
+   "get": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Webhook de saída configurado",
+    "responses": {
+     "200": {
+      "description": "{ url, active, lastResult, lastAt, events }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "put": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Define o endereço do webhook (vazio desliga). O segredo de assinatura aparece só aqui",
+    "responses": {
+     "200": {
+      "description": "{ …, secret }"
+     },
+     "400": {
+      "description": "endereço inválido ou de rede interna"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "url": {
+          "type": "string",
+          "description": "https://…"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/integrations/webhook/rotate-secret": {
+   "post": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Gera um segredo novo",
+    "responses": {
+     "200": {
+      "description": "{ …, secret }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/integrations/webhook/test": {
+   "post": {
+    "tags": [
+     "Integrações"
+    ],
+    "summary": "Envia um evento \"ping\"",
+    "responses": {
+     "200": {
+      "description": "{ result, ok }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/webhook/whatsapp/{id}": {
+   "post": {
+    "tags": [
+     "WhatsApp"
+    ],
+    "summary": "Entrada de mensagens da Evolution API (cabeçalho x-webhook-secret do agente)",
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "404": {
+      "description": "segredo errado"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

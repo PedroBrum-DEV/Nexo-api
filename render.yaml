@@ -1,0 +1,52 @@
+# Render Blueprint: nexo-back (Docker). Painel do Render > New > Blueprint > aponte para este repositório.
+# Os valores com sync: false são pedidos por você no painel (segredos nunca entram no Git).
+services:
+  - type: web
+    name: nexo-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: virginia            # use a região mais perto do seu projeto no Supabase (oregon, ohio, virginia, frankfurt, singapore)
+    plan: starter               # o gratuito dorme após 15 min sem uso e a primeira mensagem demora; para testes com clientes use starter
+    healthCheckPath: /health    # /health/ready ficaria falso se o Supabase piscar e o Render reiniciaria o serviço à toa
+    autoDeploy: true
+    envVars:
+      # --- gerados pelo Render na primeira criação e mantidos depois ---
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATA_KEY            # guarde uma cópia em cofre: sem ela, backups criptografados não abrem
+        generateValue: true
+      - key: ADMIN_TOKEN         # é com ele que você troca o plano de um cliente (POST /api/admin/plan)
+        generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true
+      # --- você preenche no painel ---
+      - key: SUPABASE_URL        # https://vhsrsptpuqazetqknshh.supabase.co
+        sync: false
+      - key: SUPABASE_SERVICE_KEY  # chave SECRETA (service_role) do Supabase
+        sync: false
+      - key: CORS_ORIGINS        # endereço da Vercel, ex.: https://nexo-seuapp.vercel.app (sem barra no fim). Preencha depois de publicar o front.
+        sync: false
+      - key: GROQ_API_KEY        # IA grátis para o período de testes (console.groq.com)
+        sync: false
+      - key: ANTHROPIC_API_KEY   # opcional; para usar, troque AI_PROVIDER para anthropic
+        sync: false
+      - key: RESEND_API_KEY      # e-mail (recuperação de senha). Sem ele, o código vai só para o log
+        sync: false
+      - key: MAIL_FROM           # ex.: Nexo <nao-responda@seudominio.com.br>, com o domínio verificado no Resend
+        sync: false
+      # --- fixos ---
+      - key: AI_PROVIDER
+        value: groq
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: WA_PROVIDER         # simulated = sem WhatsApp real (testes pelo app). Troque para evolution quando a Evolution API estiver no ar
+        value: simulated
+      - key: DEFAULT_PLAN        # período de testes: todos os recursos liberados
+        value: empresa
+      - key: PLAN_CHANGE_MODE
+        value: admin
+      - key: TZ_NAME
+        value: America/Sao_Paulo
+      - key: DATA_FILE           # só usado para importar um arquivo antigo se o Supabase estiver vazio
+        value: /app/data/nexo.json

@@ -1,0 +1,13 @@
+# HTTPS automático (Let's Encrypt) para o domínio em DOMAIN. Aponte o DNS (registro A) para o IP do servidor antes de subir.
+{$DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	# /metrics e o webhook do WhatsApp ficam acessíveis só pela rede interna do compose, não pela internet
+	@internal path /metrics
+	respond @internal 404
+	reverse_proxy api:3000
+}

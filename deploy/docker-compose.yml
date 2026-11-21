@@ -1,0 +1,103 @@
+# Nexo em produção: API + HTTPS automático (Caddy) + WhatsApp (Evolution API).
+# Uso: copie deploy/.env.example para deploy/.env, preencha, e rode: docker compose up -d
+# NÃO foi testado com um Docker de verdade neste ambiente (só validado com `docker compose config`).
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?defina DOMAIN no .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [api]
+
+  api:
+    build: ..
+    restart: unless-stopped
+    expose: ["3000"]
+    environment:
+      PORT: 3000
+      DATA_FILE: /app/data/nexo.json
+      BACKUP_DIR: /app/data/backups
+      PUBLIC_URL: https://${DOMAIN}
+      TRUST_PROXY: "true"
+      LOG_FORMAT: json
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET (32+ caracteres)}
+      DATA_KEY: ${DATA_KEY:?defina DATA_KEY (16+ caracteres) para criptografar o banco}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      DEFAULT_PLAN: ${DEFAULT_PLAN:-basico}
+      PLAN_CHANGE_MODE: ${PLAN_CHANGE_MODE:-admin}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      AI_PROVIDER: ${AI_PROVIDER:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      TRANSCRIBE_URL: ${TRANSCRIBE_URL:-}
+      TRANSCRIBE_KEY: ${TRANSCRIBE_KEY:-}
+      TRANSCRIBE_MODEL: ${TRANSCRIBE_MODEL:-whisper-large-v3-turbo}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SUPABASE_URL: ${SUPABASE_URL:-}
+      SUPABASE_SERVICE_KEY: ${SUPABASE_SERVICE_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REFRESH_TOKEN: ${GOOGLE_REFRESH_TOKEN:-}
+      GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-primary}
+      MEET_FALLBACK_LINK: ${MEET_FALLBACK_LINK:-}
+      MONTHLY_AI_TOKEN_LIMIT: ${MONTHLY_AI_TOKEN_LIMIT:-0}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-Nexo <nao-responda@localhost>}
+      WA_PROVIDER: evolution
+      EVOLUTION_URL: http://evolution:8080
+      EVOLUTION_KEY: ${EVOLUTION_KEY:?defina EVOLUTION_KEY}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    volumes:
+      - nexo-data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3000 && printf \"GET /health/ready HTTP/1.0\\r\\n\\r\\n\" >&3 && head -n1 <&3 | grep -q 200'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Evolution API v2 (WhatsApp Web). Confira a documentação da versão que você instalar: variáveis e caminhos mudam.
+  evolution:
+    image: atendai/evolution-api:v2.2.3
+    restart: unless-stopped
+    expose: ["8080"]
+    environment:
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_KEY}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD:?defina EVOLUTION_DB_PASSWORD}@evolution-db:5432/evolution
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://evolution-redis:6379/6
+    volumes:
+      - evolution-instances:/evolution/instances
+    depends_on: [evolution-db, evolution-redis]
+
+  evolution-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution-db:/var/lib/postgresql/data
+
+  evolution-redis:
+    image: redis:7
+    restart: unless-stopped
+    volumes:
+      - evolution-redis:/data
+
+volumes:
+  nexo-data:
+  caddy-data:
+  caddy-config:
+  evolution-instances:
+  evolution-db:
+  evolution-redis:

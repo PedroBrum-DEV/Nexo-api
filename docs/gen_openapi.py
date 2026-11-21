@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Gera src/main/resources/openapi.json a partir da tabela abaixo. O teste (TestMain) confere que ela cobre exatamente as rotas do servidor.
+Uso: python3 docs/gen_openapi.py"""
+import json, re, pathlib
+
+S, I, B, A, O = 'string', 'integer', 'boolean', 'array', 'object'
+# (método, caminho, tag, resumo, auth, corpo {campo: (tipo, obrigatório, descrição)}, consulta {campo: descrição}, respostas {código: texto})
+R = [
+ ('get', '/health', 'Operação', 'Servidor no ar', False, {}, {}, {200: 'ok'}),
+ ('get', '/openapi.json', 'Operação', 'Esta documentação (OpenAPI 3)', False, {}, {}, {200: 'JSON'}),
+ ('get', '/health/ready', 'Operação', 'Pronto para receber tráfego (banco gravável)', False, {}, {}, {200: 'pronto', 503: 'não pronto'}),
+ ('get', '/metrics', 'Operação', 'Métricas Prometheus (exige METRICS_TOKEN como Bearer; sem token configurado responde 404)', False, {}, {}, {200: 'texto Prometheus', 404: 'desligado ou token errado'}),
+ ('get', '/api/areas', 'Agentes', 'Áreas de trabalho (rótulos, regras, ferramentas e modelo de instruções)', False, {}, {}, {200: 'mapa id → área'}),
+ ('post', '/api/auth/register', 'Conta', 'Cria a conta', False, {'type': (S, True, 'cpf ou cnpj'), 'document': (S, True, 'CPF ou CNPJ'), 'name': (S, True, 'nome e sobrenome'), 'company': (S, False, 'obrigatório para CNPJ'), 'email': (S, True, ''), 'birthDate': (S, True, 'AAAA-MM-DD, 18+'), 'password': (S, True, '8+ caracteres com letras e números')}, {}, {201: '{ token, user }', 400: 'dados inválidos', 409: 'documento ou e-mail já cadastrado', 429: 'muitos cadastros'}),
+ ('post', '/api/auth/login', 'Conta', 'Entra; 5 erros bloqueiam a conta por 15 minutos', False, {'document': (S, True, ''), 'password': (S, True, ''), 'device': (S, False, 'nome do aparelho')}, {}, {200: '{ token, user }', 401: 'credenciais erradas', 429: 'bloqueada ou muitas tentativas'}),
+ ('post', '/api/auth/refresh', 'Conta', 'Renova o token da sessão atual', True, {}, {}, {200: '{ token, user }', 401: 'sessão inválida'}),
+ ('put', '/api/auth/password', 'Conta', 'Troca a senha (derruba as outras sessões e avisa por e-mail)', True, {'currentPassword': (S, True, ''), 'newPassword': (S, True, '')}, {}, {204: 'trocada', 400: 'senha fraca', 403: 'senha atual errada'}),
+ ('post', '/api/auth/forgot', 'Conta', 'Envia o código de recuperação por e-mail (resposta igual exista a conta ou não)', False, {'email': (S, True, '')}, {}, {200: '{ ok: true }', 429: 'limite'}),
+ ('post', '/api/auth/forgot/verify', 'Conta', 'Confere o código de 6 números (10 min, 5 tentativas)', False, {'email': (S, True, ''), 'code': (S, True, '')}, {}, {200: '{ resetToken }', 400: 'código inválido', 429: 'tentativas esgotadas'}),
+ ('post', '/api/auth/reset', 'Conta', 'Define a nova senha com o token de uso único', False, {'resetToken': (S, True, ''), 'newPassword': (S, True, '')}, {}, {204: 'redefinida', 400: 'token inválido ou senha fraca'}),
+ ('get', '/api/me', 'Conta', 'Dados da conta', True, {}, {}, {200: 'usuário'}),
+ ('get', '/api/auth/sessions', 'Conta', 'Aparelhos conectados', True, {}, {}, {200: 'lista'}),
+ ('delete', '/api/auth/sessions/:id', 'Conta', 'Encerra uma sessão', True, {}, {}, {204: 'encerrada', 404: 'não encontrada'}),
+ ('post', '/api/auth/sessions/revoke-others', 'Conta', 'Encerra as outras sessões', True, {}, {}, {204: 'ok'}),
+ ('post', '/api/auth/sessions/revoke-all', 'Conta', 'Encerra todas as sessões', True, {}, {}, {204: 'ok'}),
+ ('delete', '/api/auth/account', 'Conta', 'Apaga a conta e todos os dados (LGPD)', True, {'password': (S, True, '')}, {}, {204: 'apagada', 403: 'senha errada'}),
+ ('get', '/api/account/export', 'Conta', 'Exporta os dados da conta em JSON', True, {}, {}, {200: 'cópia dos dados, sem senha e sem segredos'}),
+ ('put', '/api/auth/avatar', 'Conta', 'Define a foto (data URI até 320 px) ou um avatar pronto', True, {'kind': (S, True, 'photo ou preset'), 'uri': (S, False, 'data:image/(png|jpeg|webp);base64,…'), 'id': (S, False, 'id do avatar pronto')}, {}, {200: '{ avatar }', 400: 'inválido', 413: 'grande demais'}),
+ ('delete', '/api/auth/avatar', 'Conta', 'Remove o avatar', True, {}, {}, {204: 'ok'}),
+ ('get', '/api/me/onboarding', 'Conta', 'Progresso dos primeiros passos', True, {}, {}, {200: '{ dismissed, tested }'}),
+ ('put', '/api/me/onboarding', 'Conta', 'Atualiza o progresso dos primeiros passos', True, {'dismissed': (B, False, ''), 'tested': (O, False, 'mapa agentId → true')}, {}, {200: 'atualizado'}),
+ ('get', '/api/me/notifications', 'Avisos', 'Preferências de aviso', True, {}, {}, {200: '{ email, push }'}),
+ ('put', '/api/me/notifications', 'Avisos', 'Liga ou desliga avisos por e-mail e push', True, {'email': (B, False, ''), 'push': (B, False, '')}, {}, {200: 'preferências'}),
+ ('post', '/api/me/push-token', 'Avisos', 'Registra o aparelho para push (token do Expo)', True, {'token': (S, True, 'ExponentPushToken[…]')}, {}, {204: 'ok', 400: 'token inválido'}),
+ ('delete', '/api/me/push-token', 'Avisos', 'Remove o aparelho do push', True, {'token': (S, True, '')}, {}, {204: 'ok'}),
+ ('get', '/api/notifications', 'Avisos', 'Avisos recentes', True, {}, {'unread': '1 para só os não lidos'}, {200: '{ unread, items }'}),
+ ('post', '/api/notifications/read', 'Avisos', 'Marca avisos como lidos (sem ids = todos)', True, {'ids': (A, False, 'ids dos avisos')}, {}, {204: 'ok'}),
+ ('get', '/api/agents', 'Agentes', 'Seus agentes', True, {}, {}, {200: 'lista'}),
+ ('post', '/api/agents', 'Agentes', 'Cria um agente', True, {'name': (S, True, ''), 'area': (S, True, 'id de /api/areas'), 'prompt': (S, True, 'instruções do negócio'), 'company': (S, False, ''), 'contact': (S, False, ''), 'slots': (O, False, '{ days, start, end, step } (obrigatório em áreas de agenda)'), 'closeHolidays': (B, False, ''), 'exceptions': (A, False, '[{ date, closed, start, end, note }]'), 'reminders': (O, False, '{ enabled, hoursBefore }'), 'meetings': (O, False, '{ enabled, link }: reuniões por vídeo; link = sala fixa (https) usada se o Google Agenda não estiver ligado')}, {}, {201: 'agente', 400: 'dados inválidos', 409: 'limite de agentes'}),
+ ('put', '/api/agents/:id', 'Agentes', 'Edita o agente (só os campos enviados); mudar o prompt cria uma versão', True, {'name': (S, False, ''), 'prompt': (S, False, ''), 'note': (S, False, 'nota da versão'), 'company': (S, False, ''), 'contact': (S, False, ''), 'slots': (O, False, ''), 'closeHolidays': (B, False, ''), 'exceptions': (A, False, ''), 'reminders': (O, False, ''), 'meetings': (O, False, '{ enabled, link }'), 'ignoreNumbers': (A, False, 'telefones que o agente não atende')}, {}, {200: 'agente', 404: 'não encontrado'}),
+ ('delete', '/api/agents/:id', 'Agentes', 'Apaga o agente e tudo que é dele', True, {}, {}, {204: 'apagado', 404: 'não encontrado'}),
+ ('post', '/api/agents/:id/connect', 'WhatsApp', 'Gera o QR code', True, {}, {}, {200: '{ qr } (data URI)', 502: 'provedor fora do ar'}),
+ ('get', '/api/agents/:id/connection', 'WhatsApp', 'Estado da conexão', True, {}, {}, {200: '{ state, phone }'}),
+ ('post', '/api/agents/:id/disconnect', 'WhatsApp', 'Desconecta e pausa', True, {}, {}, {200: '{ ok }'}),
+ ('post', '/api/agents/:id/status', 'Agentes', 'Inicia ou pausa o atendimento', True, {'status': (S, True, 'active ou paused')}, {}, {200: 'agente', 409: 'WhatsApp não conectado'}),
+ ('get', '/api/agents/:id/versions', 'Agentes', 'Histórico das instruções', True, {}, {}, {200: 'lista'}),
+ ('post', '/api/agents/:id/versions/:vid/restore', 'Agentes', 'Volta a uma versão (vira versão nova)', True, {}, {}, {200: 'agente', 404: 'não encontrada'}),
+ ('post', '/api/agents/:id/simulate-incoming', 'Conversas', 'Simula um cliente escrevendo pelo WhatsApp', True, {'from': (S, True, 'telefone'), 'name': (S, False, ''), 'text': (S, False, ''), 'kind': (S, False, 'audio ou image'), 'mime': (S, False, ''), 'base64': (S, False, '')}, {}, {200: '{ parts }'}),
+ ('post', '/api/chat', 'Conversas', 'Testa o agente no painel', True, {'tenantId': (S, True, 'id do agente'), 'conversationId': (S, False, ''), 'message': (S, True, '')}, {}, {200: '{ parts, handoff }', 429: 'limite'}),
+ ('get', '/api/conversations', 'Conversas', 'Conversas de todos os agentes, com busca e filtros', True, {}, {'q': 'texto (sem acento)', 'outcome': 'andamento|agendou|registro|resolvida', 'handoff': '1', 'agentId': '', 'from': 'AAAA-MM-DD', 'to': 'AAAA-MM-DD', 'channel': 'all inclui testes', 'limit': '1–200', 'offset': ''}, {200: 'lista', 400: 'filtro inválido'}),
+ ('get', '/api/agents/:id/conversations', 'Conversas', 'Conversas de um agente (mesmos filtros)', True, {}, {'q': '', 'outcome': '', 'handoff': '', 'from': '', 'to': '', 'channel': '', 'limit': '', 'offset': ''}, {200: 'lista', 404: 'agente não encontrado'}),
+ ('get', '/api/conversations/:id', 'Conversas', 'Mensagens da conversa, com as ações da IA', True, {}, {}, {200: 'conversa', 404: 'não encontrada'}),
+ ('post', '/api/conversations/:id/handoff', 'Conversas', 'Assume a conversa (o agente pausa nela) ou devolve ao agente', True, {'on': (B, True, '')}, {}, {200: '{ id, handoff }'}),
+ ('post', '/api/conversations/:id/reply', 'Conversas', 'Responde como atendente humano (só com a conversa assumida)', True, {'text': (S, True, '')}, {}, {200: '{ ok }', 409: 'assuma antes', 502: 'WhatsApp fora do ar'}),
+ ('get', '/api/requests', 'Painel', 'Registros para a equipe', True, {}, {'status': 'open ou done', 'agentId': ''}, {200: 'lista'}),
+ ('patch', '/api/requests/:id', 'Painel', 'Resolve ou reabre um registro', True, {'status': (S, True, 'open ou done')}, {}, {200: 'registro', 404: 'não encontrado'}),
+ ('get', '/api/stats/weekly', 'Painel', 'Agendamentos, conversas, serviços e horários mais procurados por semana', True, {}, {'weeks': '1–26 (padrão 8)', 'agentId': ''}, {200: '{ weeks, services, totals }'}),
+ ('get', '/api/appointments', 'Agenda', 'Agenda da conta: atendimentos e reuniões marcados pelos agentes, com dia, horário e link da chamada (padrão: de hoje a 90 dias, só os marcados)', True, {}, {'from': 'AAAA-MM-DD', 'to': 'AAAA-MM-DD', 'status': 'booked (padrão), cancelled ou all', 'kind': 'reuniao ou atendimento', 'agentId': ''}, {200: '{ items, total, withoutLink }', 400: 'filtro inválido'}),
+ ('get', '/api/plans', 'Planos', 'Catálogo de planos (preço em centavos, limites e recursos)', False, {}, {}, {200: 'lista de planos'}),
+ ('get', '/api/plan', 'Planos', 'Plano atual da conta e uso do mês (agentes, conversas, percentual, status ok|warning|over)', True, {}, {}, {200: 'plano e uso'}),
+ ('post', '/api/plan', 'Planos', 'Troca de plano. Reduzir é sempre permitido se o uso couber; subir exige PLAN_CHANGE_MODE=self, senão fale com a equipe', True, {'plan': (S, True, 'id do plano')}, {}, {200: 'plano e uso', 400: 'plano desconhecido', 403: 'subir de plano exige a equipe', 409: 'mesmo plano ou agentes demais para o plano novo'}),
+ ('post', '/api/admin/plan', 'Planos', 'Define o plano de uma conta (cabeçalho x-admin-token = ADMIN_TOKEN; sem token configurado responde 404)', False, {'document': (S, True, 'CPF/CNPJ da conta'), 'plan': (S, True, 'id do plano')}, {}, {200: 'plano e uso', 404: 'desligado, token errado ou conta inexistente', 409: 'mesmo plano ou agentes demais'}),
+ ('get', '/api/usage', 'Painel', 'Consumo de IA do mês, limite e custo estimado', True, {}, {}, {200: 'consumo'}),
+ ('get', '/api/export/:file', 'Painel', 'Baixa CSV: conversations.csv, appointments.csv, leads.csv ou requests.csv', True, {}, {'from': 'AAAA-MM-DD', 'to': 'AAAA-MM-DD'}, {200: 'CSV (UTF-8 com BOM, separador ;)', 404: 'exportação desconhecida'}),
+ ('get', '/api/calendar/ics-link', 'Integrações', 'Link do calendário (assine no Google Agenda, Outlook ou Apple)', True, {}, {}, {200: '{ url }'}),
+ ('post', '/api/calendar/ics-link/rotate', 'Integrações', 'Gera um link novo e invalida o antigo', True, {}, {}, {200: '{ url }'}),
+ ('get', '/calendar/:file', 'Integrações', 'Feed ICS (o nome é TOKEN.ics)', False, {}, {}, {200: 'text/calendar', 404: 'token inválido'}),
+ ('get', '/api/integrations/webhook', 'Integrações', 'Webhook de saída configurado', True, {}, {}, {200: '{ url, active, lastResult, lastAt, events }'}),
+ ('put', '/api/integrations/webhook', 'Integrações', 'Define o endereço do webhook (vazio desliga). O segredo de assinatura aparece só aqui', True, {'url': (S, False, 'https://…')}, {}, {200: '{ …, secret }', 400: 'endereço inválido ou de rede interna'}),
+ ('post', '/api/integrations/webhook/rotate-secret', 'Integrações', 'Gera um segredo novo', True, {}, {}, {200: '{ …, secret }'}),
+ ('post', '/api/integrations/webhook/test', 'Integrações', 'Envia um evento "ping"', True, {}, {}, {200: '{ result, ok }'}),
+ ('post', '/webhook/whatsapp/:id', 'WhatsApp', 'Entrada de mensagens da Evolution API (cabeçalho x-webhook-secret do agente)', False, {}, {}, {200: 'ok', 404: 'segredo errado'}),
+]
+
+paths = {}
+for method, path, tag, summary, auth, body, query, resp in R:
+    p = re.sub(r':(\w+)', r'{\1}', path)
+    op = {'tags': [tag], 'summary': summary, 'responses': {str(k): {'description': v} for k, v in resp.items()}}
+    params = [{'name': n, 'in': 'path', 'required': True, 'schema': {'type': S}} for n in re.findall(r':(\w+)', path)]
+    params += [{'name': n, 'in': 'query', 'required': False, 'description': d, 'schema': {'type': S}} for n, d in query.items()]
+    if params: op['parameters'] = params
+    if body:
+        props = {k: {'type': v[0], **({'description': v[2]} if v[2] else {})} for k, v in body.items()}
+        req = [k for k, v in body.items() if v[1]]
+        op['requestBody'] = {'content': {'application/json': {'schema': {'type': O, 'properties': props, **({'required': req} if req else {})}}}}
+    if auth:
+        op['security'] = [{'bearer': []}]
+        op['responses'].setdefault('401', {'description': 'sessão expirada'})
+    paths.setdefault(p, {})[method] = op
+
+spec = {'openapi': '3.0.3', 'info': {'title': 'Nexo API', 'version': '1.0.0', 'description': 'Erros vêm como { "error": "mensagem" }. Rotas com cadeado exigem Authorization: Bearer <token>.'},
+        'components': {'securitySchemes': {'bearer': {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT'}}}, 'paths': paths}
+out = pathlib.Path(__file__).resolve().parent.parent / 'src/main/resources/openapi.json'
+out.write_text(json.dumps(spec, ensure_ascii=False, indent=1))
+print(f'{len(R)} rotas → {out}')

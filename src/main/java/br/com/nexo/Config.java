@@ -1,0 +1,96 @@
+package br.com.nexo;
+
+import java.time.ZoneId;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+/** Configuração por variáveis de ambiente. Os testes passam um mapa próprio. */
+public final class Config {
+    private final Map<String, String> env;
+    public Config(Map<String, String> env) { this.env = env; }
+    public static Config fromEnv() { return new Config(System.getenv()); }
+
+    public String str(String k, String def) { String v = env.get(k); return v == null || v.isBlank() ? def : v.trim(); }
+    public int num(String k, int def) { try { return Integer.parseInt(str(k, "")); } catch (NumberFormatException e) { return def; } }
+    public boolean flag(String k) { return "true".equalsIgnoreCase(str(k, "")); }
+    public List<String> list(String k) { String v = str(k, ""); return v.isEmpty() ? List.of() : Arrays.stream(v.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList(); }
+
+    public int port() { return num("PORT", 3000); }
+    public String dataFile() { return str("DATA_FILE", "data/nexo.json"); }
+    public String jwtSecret() { return str("JWT_SECRET", ""); }
+    public int tokenTtlDays() { return num("TOKEN_TTL_DAYS", 7); }
+    public int pbkdf2Iterations() { return num("PBKDF2_ITERATIONS", 600_000); }
+    public List<String> corsOrigins() { return list("CORS_ORIGINS"); }
+    /** Endereço público da API (links de webhook e calendário). No Render, cai em RENDER_EXTERNAL_URL se PUBLIC_URL não estiver definida. */
+    public String publicUrl() { return str("PUBLIC_URL", str("RENDER_EXTERNAL_URL", "http://localhost:" + port())); }
+    public boolean trustProxy() { return flag("TRUST_PROXY"); }
+    public ZoneId zone() { return ZoneId.of(str("TZ_NAME", "America/Sao_Paulo")); }
+    public int maxAgents() { return num("MAX_AGENTS", 20); }
+    public int maxBodyBytes() { return num("MAX_BODY_BYTES", 1_000_000); }
+
+    public String aiProvider() { return str("AI_PROVIDER", "").toLowerCase(); }
+    public String groqKey() { return str("GROQ_API_KEY", ""); }
+    public String groqModel() { return str("GROQ_MODEL", "llama-3.3-70b-versatile"); }
+    public String groqVisionModel() { return str("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"); }
+    public String groqBase() { return str("GROQ_BASE_URL", "https://api.groq.com/openai/v1"); }
+    public String anthropicKey() { return str("ANTHROPIC_API_KEY", ""); }
+    public String anthropicModel() { return str("ANTHROPIC_MODEL", "claude-sonnet-5-5"); }
+    public String anthropicBase() { return str("ANTHROPIC_BASE_URL", "https://api.anthropic.com"); }
+
+    public String resendKey() { return str("RESEND_API_KEY", ""); }
+    public String resendBase() { return str("RESEND_BASE_URL", "https://api.resend.com"); }
+    public String mailFrom() { return str("MAIL_FROM", "Nexo <nao-responda@localhost>"); }
+
+    /** Google Agenda: cria o evento com Google Meet. Precisa dos três primeiros; a conta é a da sua equipe. */
+    public String googleClientId() { return str("GOOGLE_CLIENT_ID", ""); }
+    public String googleClientSecret() { return str("GOOGLE_CLIENT_SECRET", ""); }
+    public String googleRefreshToken() { return str("GOOGLE_REFRESH_TOKEN", ""); }
+    public String googleCalendarId() { return str("GOOGLE_CALENDAR_ID", "primary"); }
+    public String googleTokenUrl() { return str("GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token"); }
+    public String googleApiBase() { return str("GOOGLE_API_BASE", "https://www.googleapis.com/calendar/v3"); }
+    public boolean googleOn() { return !googleClientId().isEmpty() && !googleClientSecret().isEmpty() && !googleRefreshToken().isEmpty(); }
+    /** Sala fixa (https) usada quando o Google Agenda não está ligado ou falha e o agente não tem link próprio. */
+    public String meetFallbackLink() { return str("MEET_FALLBACK_LINK", ""); }
+
+    public String expoPushUrl() { return str("EXPO_PUSH_URL", "https://exp.host/--/api/v2/push/send"); }
+
+    public String transcribeUrl() { return str("TRANSCRIBE_URL", ""); }
+    public String transcribeKey() { return str("TRANSCRIBE_KEY", ""); }
+    public String transcribeModel() { return str("TRANSCRIBE_MODEL", "whisper-1"); }
+    public boolean allowPrivateHooks() { return flag("ALLOW_PRIVATE_WEBHOOKS"); }
+    public int hookRetryMs() { return num("HOOK_RETRY_MS", 1000); }
+
+    /** Supabase: SUPABASE_URL pode ser a do projeto (https://xxxx.supabase.co) ou a da API (…/rest/v1/); SUPABASE_SERVICE_KEY é a chave secreta (service_role), só no servidor. */
+    public String supabaseUrl() { String u = str("SUPABASE_URL", "").replaceAll("/+$", ""); return u.endsWith("/rest/v1") ? u.substring(0, u.length() - 8) : u; }
+    public String supabaseKey() { return str("SUPABASE_SERVICE_KEY", ""); }
+    public boolean supabaseOn() { return !supabaseUrl().isEmpty() && !supabaseKey().isEmpty(); }
+
+    public String dataKey() { return str("DATA_KEY", ""); }
+    public String backupDir() { return str("BACKUP_DIR", "data/backups"); }
+    public int backupEveryMin() { return num("BACKUP_EVERY_MIN", 360); }
+    public int backupKeep() { return num("BACKUP_KEEP", 28); }
+    public String defaultPlan() { return str("DEFAULT_PLAN", "basico"); }
+    public String plansFile() { return str("PLANS_FILE", ""); }
+    public String adminToken() { return str("ADMIN_TOKEN", ""); }
+    /** admin = só você troca para plano maior (use enquanto não há cobrança); self = o próprio cliente troca. Reduzir o plano é sempre permitido. */
+    public String planChangeMode() { return str("PLAN_CHANGE_MODE", "admin").toLowerCase(); }
+    public String metricsToken() { return str("METRICS_TOKEN", ""); }
+    public String alertWebhook() { return str("ALERT_WEBHOOK_URL", ""); }
+    public boolean jsonLogs() { return "json".equalsIgnoreCase(str("LOG_FORMAT", "")); }
+    public int aiMaxConcurrent() { return num("AI_MAX_CONCURRENT", 8); }
+    public int aiMaxPerAccount() { return num("AI_MAX_PER_ACCOUNT", 3); }
+    public long monthlyTokenLimit() { try { return Long.parseLong(str("MONTHLY_AI_TOKEN_LIMIT", "0")); } catch (NumberFormatException e) { return 0; } }
+    public double priceInPerMillion() { try { return Double.parseDouble(str("AI_PRICE_IN_PER_MTOK", "0")); } catch (NumberFormatException e) { return 0; } }
+    public double priceOutPerMillion() { try { return Double.parseDouble(str("AI_PRICE_OUT_PER_MTOK", "0")); } catch (NumberFormatException e) { return 0; } }
+    public int contactBurst() { return num("CONTACT_MAX_PER_10MIN", 30); }
+
+    public boolean logRequests() { return !"false".equalsIgnoreCase(str("LOG_REQUESTS", "true")); }
+
+    public int registerPerHour() { return num("REGISTER_PER_HOUR", 20); }
+
+    public String waProvider() { return str("WA_PROVIDER", "simulated"); }
+    public String evolutionUrl() { return str("EVOLUTION_URL", ""); }
+    public String evolutionKey() { return str("EVOLUTION_KEY", ""); }
+    public int waSimOpenSeconds() { return num("WA_SIM_OPEN_SECONDS", 12); }
+}

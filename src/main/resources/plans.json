@@ -1,0 +1,8 @@
+{
+  "_aviso": "Preços e limites de EXEMPLO. Ajuste depois de medir o custo real por conversa. Para usar outro arquivo: PLANS_FILE=/caminho/plans.json",
+  "plans": [
+    { "id": "basico",       "name": "Básico",       "priceCents": 9900,  "agents": 1,  "conversations": 300,  "features": ["export"] },
+    { "id": "profissional", "name": "Profissional", "priceCents": 24900, "agents": 3,  "conversations": 1500, "features": ["export", "audio", "image", "calendar", "webhooks"] },
+    { "id": "empresa",      "name": "Empresa",      "priceCents": 59900, "agents": 10, "conversations": 6000, "features": ["export", "audio", "image", "calendar", "webhooks"] }
+  ]
+}
