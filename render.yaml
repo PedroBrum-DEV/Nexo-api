@@ -7,7 +7,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     region: virginia            # use a região mais perto do seu projeto no Supabase (oregon, ohio, virginia, frankfurt, singapore)
-    plan: starter               # o gratuito dorme após 15 min sem uso e a primeira mensagem demora; para testes com clientes use starter
+    plan: free                  # gratuito: dorme após 15 min sem requisições (a primeira resposta depois disso leva ~1 min). Para produção, troque por starter
     healthCheckPath: /health    # /health/ready ficaria falso se o Supabase piscar e o Render reiniciaria o serviço à toa
     autoDeploy: true
     envVars:
@@ -36,6 +36,8 @@ services:
       - key: MAIL_FROM           # ex.: Nexo <nao-responda@seudominio.com.br>, com o domínio verificado no Resend
         sync: false
       # --- fixos ---
+      - key: JAVA_TOOL_OPTIONS   # o plano gratuito tem 512 MB: limita a memória do Java para o Render não matar o processo
+        value: -Xmx256m -XX:+UseSerialGC -XX:MaxMetaspaceSize=96m
       - key: AI_PROVIDER
         value: groq
       - key: GROQ_MODEL
