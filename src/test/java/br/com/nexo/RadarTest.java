@@ -446,8 +446,9 @@ public class RadarTest {
         eq("celular do mapa vira WhatsApp", Osm.phone(Map.of("phone", "+55 41 3333-4444;+55 41 99876-5432"))[0], "(41) 99876-5432");
         check("barbearia vira etiqueta do mapa e nome sem acento: " + Osm.overpass("barbearia", new double[]{-25.45, -49.30, -25.43, -49.28}),
             Osm.overpass("barbearia", new double[]{-25.45, -49.30, -25.43, -49.28}).contains("[\"shop\"=\"hairdresser\"][\"name\"](-25.450000,-49.300000,-25.430000,-49.280000)")
-            && Osm.overpass("barbearia", new double[]{0, 0, 1, 1}).contains("b(a|á|à|â|ã)rb(e|é|ê)(a|á|à|â|ã)r|b(a|á|à|â|ã)rb(e|é|ê)r"));
+            && Osm.overpass("barbearia", new double[]{0, 0, 0.05, 0.05}).contains("b(a|á|à|â|ã)rb(e|é|ê)(a|á|à|â|ã)r|b(a|á|à|â|ã)rb(e|é|ê)r"));
         check("lavanderia não vira lava-jato", Osm.overpass("lavanderia", new double[]{0, 0, 1, 1}).contains("shop\"=\"laundry"));
+        check("cidade inteira: só pelas etiquetas (busca por nome pesa no servidor do mapa)", !Osm.overpass("barbearia", new double[]{0, 0, 0.3, 0.3}).contains("name\"~") && Osm.overpass("barbearia", new double[]{0, 0, 0.3, 0.3}).contains("[timeout:25]"));
         check("nicho desconhecido procura pelo nome", Osm.overpass("vidraçaria", new double[]{0, 0, 1, 1}).contains("v(i|í)dr(a|á|à|â|ã)(c|ç)(a|á|à|â|ã)r(i|í)(a|á|à|â|ã)"));
         List<String[]> oReq = new CopyOnWriteArrayList<>();
         HttpServer os = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

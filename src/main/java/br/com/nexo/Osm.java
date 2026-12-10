@@ -124,11 +124,14 @@ final class Osm implements Places.Provider {
             names = r[2];
             break;
         }
-        // sempre procura também pelo nome (muita empresa está no mapa só com o nome, sem a etiqueta certa)
+        // procura também pelo nome (muita empresa está no mapa só com o nome, sem a etiqueta certa); busca por texto pesa
+        // no servidor, então em área grande (cidade inteira) só entra quando o nicho não tem etiqueta conhecida
+        boolean small = box[2] - box[0] < 0.08 && box[3] - box[1] < 0.08;
+        if (!sel.isEmpty() && !small) return "[out:json][timeout:25][maxsize:67108864];(" + String.join("", sel) + ");out center tags 300;";
         String word = names != null ? names : Arrays.stream(n.split("\\s+")).filter(w -> w.length() >= 4).findFirst().orElse(n);
         String rx = Arrays.stream(word.split("\\|")).map(Osm::accentless).reduce((a, b) -> a + "|" + b).orElse(word);
         sel.add("nwr[\"name\"~\"" + rx + "\",i][!\"highway\"][!\"route\"][!\"railway\"][!\"place\"][!\"boundary\"][!\"public_transport\"]" + bb + ";");
-        return "[out:json][timeout:40];(" + String.join("", sel) + ");out center tags 300;";
+        return "[out:json][timeout:25][maxsize:67108864];(" + String.join("", sel) + ");out center tags 300;";
     }
 
     // ------------------------------------------------------------------ busca
@@ -211,20 +214,24 @@ final class Osm implements Places.Provider {
     /** Tenta cada servidor Overpass (duas vezes cada); ocupado (429/504) ou fora do ar → próximo. */
     private String post(String ql) throws Exception {
         Exception last = null;
+        List<String> why = new ArrayList<>();
         for (int round = 0; round < 2; round++) {
             for (String u : cfg.osmOverpass()) {
+                String host = URI.create(u).getHost();
                 try {
-                    HttpRequest rq = HttpRequest.newBuilder(URI.create(u)).timeout(Duration.ofSeconds(70)).header("User-Agent", agent()).header("Accept", "application/json")
+                    HttpRequest rq = HttpRequest.newBuilder(URI.create(u)).timeout(Duration.ofSeconds(45)).header("User-Agent", agent()).header("Accept", "application/json")
                         .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(ql, StandardCharsets.UTF_8))).build();
                     HttpResponse<String> r = http.send(rq, HttpResponse.BodyHandlers.ofString());
                     if (r.statusCode() == 200 && r.body().stripLeading().startsWith("{")) return r.body();
-                    last = new IllegalStateException(u + " respondeu " + r.statusCode() + ": " + r.body().substring(0, Math.min(160, r.body().length())).replaceAll("\\s+", " "));
-                } catch (Exception e) { last = e; }
+                    last = new IllegalStateException(host + " respondeu " + r.statusCode() + ": " + r.body().substring(0, Math.min(200, r.body().length())).replaceAll("\\s+", " "));
+                    why.add(host + " " + r.statusCode());
+                } catch (java.net.http.HttpTimeoutException e) { last = e; why.add(host + " demorou"); }
+                catch (Exception e) { last = e; why.add(host + " " + e.getClass().getSimpleName()); }
                 System.err.println("[radar] Overpass: " + last);
             }
-            if (round == 0) Thread.sleep(2500);
+            if (round == 0) Thread.sleep(3000);
         }
-        throw new Down("O mapa está ocupado agora. Tente de novo em 1 minuto.", last);
+        throw new Down("O mapa não respondeu agora (" + String.join(", ", new LinkedHashSet<>(why)) + "). Tente de novo em 1 minuto.", last);
     }
 
     @SuppressWarnings("unchecked")

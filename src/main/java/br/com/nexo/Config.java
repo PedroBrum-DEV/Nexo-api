@@ -100,7 +100,7 @@ public final class Config {
      */
     public String radarProvider() { return str("RADAR_PROVIDER", "").toLowerCase(); }
     /** OpenStreetMap: servidores Overpass (separados por vírgula; tenta o próximo se um estiver ocupado) e Nominatim (acha o bairro no mapa). */
-    public List<String> osmOverpass() { List<String> l = list("OSM_OVERPASS_URL"); return l.isEmpty() ? List.of("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter") : l; }
+    public List<String> osmOverpass() { List<String> l = list("OSM_OVERPASS_URL"); return l.isEmpty() ? List.of("https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter") : l; }
     public String osmNominatim() { return str("OSM_NOMINATIM_URL", "https://nominatim.openstreetmap.org"); }
     public String osmPhoton() { return str("OSM_PHOTON_URL", "https://photon.komoot.io"); }
     /** Asaas (boleto e Pix com confirmação automática). Chave $aact_hmlg_… usa o sandbox. */
