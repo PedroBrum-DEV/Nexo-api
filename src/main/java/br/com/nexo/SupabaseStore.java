@@ -22,8 +22,10 @@ import java.util.function.Consumer;
  * Uma instância só: a memória é a fonte da verdade, o Supabase é o armazenamento durável.
  */
 public final class SupabaseStore {
-    record Table(String name, String pk, List<String> cols, String order) {}
-    private static Table t(String name, String pk, String cols, String order) { return new Table(name, pk, List.of(cols.split(",")), order); }
+    record Table(String name, String pk, List<String> cols, String order, boolean optional) {}
+    private static Table t(String name, String pk, String cols, String order) { return new Table(name, pk, List.of(cols.split(",")), order, false); }
+    /** Tabela nova (db/supabase/002_radar.sql): se ainda não existe, o servidor sobe assim mesmo e avisa; os dados dela ficam só na memória. */
+    private static Table opt(String name, String pk, String cols, String order) { return new Table(name, pk, List.of(cols.split(",")), order, true); }
 
     /** Ordem segura para chaves estrangeiras: pais antes dos filhos. As colunas conferem com 001_schema.sql (o teste confere). */
     static final List<Table> TABLES = List.of(
@@ -38,7 +40,12 @@ public final class SupabaseStore {
         t("leads", "id", "id,owner,agent_id,conv,name,interest,temperature,notes,at", "id.asc"),
         t("docs", "id", "id,owner,agent_id,conv,title,content,at", "id.asc"),
         t("notifications", "id", "id,owner,type,title,text,ref,at,read", "at.asc,id.asc"),
-        t("wa_seen", "id", "id,at", "at.asc,id.asc"));
+        t("wa_seen", "id", "id,at", "at.asc,id.asc"),
+        opt("radar", "owner", "owner,config,searches,opt_outs,sent_log", "owner.asc"),
+        opt("radar_usage", "key", "key,n", "key.asc"),
+        opt("prospects", "id", "id,owner,search_id,place_id,name,nicho,cidade,bairro,address,phone,whatsapp,website,maps_url,primary_type,hours,rating,reviews,in_bairro,site_status,site_score,site_issues,photos,photos_at,summary,headline,subheadline,about,logo,color,instagram,facebook,email,services,highlights,researched_at,slug,message,status,agent_id,conv_id,notes,error,created_at,updated_at,sent_at,replied_at", "id.asc"));
+    /** Tabelas opcionais que não existem no projeto (falta rodar a migração). */
+    final Set<String> missing = Collections.synchronizedSet(new HashSet<>());
     static final List<String> MSG_COLS = List.of("conv_id", "at", "who", "text", "note");
     static final List<String> EVENT_COLS = List.of("type", "owner", "agent_id", "service", "at", "when");
 
@@ -112,6 +119,7 @@ public final class SupabaseStore {
             case "agents" -> s.agents.values(); case "versions" -> s.versions.values(); case "conversations" -> s.conversations.values();
             case "requests" -> s.requests.values(); case "appts" -> s.appts.values(); case "leads" -> s.leads.values(); case "docs" -> s.docs.values();
             case "notifications" -> s.notifications; case "wa_seen" -> s.seen;
+            case "radar" -> s.radar.values(); case "prospects" -> s.prospects.values(); case "radar_usage" -> s.googleUsage.values();
             default -> throw new IllegalArgumentException(table);
         };
     }
@@ -149,7 +157,14 @@ public final class SupabaseStore {
     public State load() {
         State s = new State();
         for (Table t : TABLES) {
-            List<Map<String, Object>> rows = fetchAll(t.name(), t.order());
+            List<Map<String, Object>> rows;
+            try { rows = fetchAll(t.name(), t.order()); }
+            catch (IllegalStateException e) {
+                if (!t.optional() || !e.getMessage().contains(" 404 ")) throw e;
+                missing.add(t.name());
+                onError.accept("[banco] a tabela " + t.name() + " não existe no Supabase: rode db/supabase/002_radar.sql. Até lá, o Radar guarda os dados só na memória.");
+                continue;
+            }
             switch (t.name()) {
                 case "users" -> rows.forEach(r -> { User u = entity(t, r, User.class); s.users.put(u.document, u); });
                 case "sessions" -> rows.forEach(r -> { Session x = entity(t, r, Session.class); s.sessions.put(x.id, x); });
@@ -163,6 +178,9 @@ public final class SupabaseStore {
                 case "docs" -> rows.forEach(r -> { Doc x = entity(t, r, Doc.class); s.docs.put(x.id, x); });
                 case "notifications" -> rows.forEach(r -> s.notifications.add(entity(t, r, Notif.class)));
                 case "wa_seen" -> rows.forEach(r -> { String id = (String) r.get("id"); s.seen.add(id); seenAt.put(id, ((Number) r.get("at")).longValue()); });
+                case "radar" -> rows.forEach(r -> { RadarState x = entity(t, r, RadarState.class); s.radar.put(x.owner, x); });
+                case "prospects" -> rows.forEach(r -> { Prospect x = entity(t, r, Prospect.class); s.prospects.put(x.id, x); });
+                case "radar_usage" -> rows.forEach(r -> { UsageRow x = entity(t, r, UsageRow.class); s.googleUsage.put(x.key, x); });
                 default -> { }
             }
         }
@@ -177,6 +195,7 @@ public final class SupabaseStore {
         for (Map<String, Object> r : ev.subList(Math.max(0, ev.size() - 20_000), ev.size())) { Event e = Json.convert(stripNulls(r, "id"), Event.class); e.agentId = (String) r.get("agent_id"); s.events.add(e); evSynced.add(e); }
         snaps.clear(); msgSnap.clear();
         for (Table t : TABLES) {
+            if (missing.contains(t.name())) continue;
             Map<String, String> snap = snaps.computeIfAbsent(t.name(), k -> new HashMap<>());
             for (Object o : items(t.name(), s)) { Map<String, Object> r = rowOf(t, o); snap.put(String.valueOf(r.get(t.pk())), Json.write(r)); }
         }
@@ -194,6 +213,7 @@ public final class SupabaseStore {
         Plan p = new Plan();
         List<Op> deletes = new ArrayList<>();
         for (Table t : TABLES) {
+            if (missing.contains(t.name())) continue;
             Map<String, String> snap = snaps.computeIfAbsent(t.name(), k -> new HashMap<>());
             List<Map<String, Object>> up = new ArrayList<>(); Map<String, String> fresh = new LinkedHashMap<>(); Set<String> present = new HashSet<>();
             for (Object o : items(t.name(), s)) {

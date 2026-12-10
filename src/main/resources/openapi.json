@@ -198,6 +198,27 @@
     }
    }
   },
+  "/api/auth/logout": {
+   "post": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Sai: encerra a sessão atual no servidor",
+    "responses": {
+     "204": {
+      "description": "encerrada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
   "/api/auth/refresh": {
    "post": {
     "tags": [
@@ -1392,7 +1413,7 @@
     "tags": [
      "Conversas"
     ],
-    "summary": "Testa o agente no painel",
+    "summary": "Testa o agente no painel. Por padrão nada vai para a Agenda, Registros, Avisos ou integrações (sandbox)",
     "responses": {
      "200": {
       "description": "{ parts, handoff }"
@@ -1419,6 +1440,10 @@
          },
          "message": {
           "type": "string"
+         },
+         "sandbox": {
+          "type": "boolean",
+          "description": "false grava de verdade (usado nos testes automáticos)"
          }
         },
         "required": [
@@ -1429,6 +1454,82 @@
       }
      }
     },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/agents/{id}/test/{conv}": {
+   "get": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Histórico do teste no painel",
+    "responses": {
+     "200": {
+      "description": "{ msgs, handoff }"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "conv",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Conversas"
+    ],
+    "summary": "Apaga o teste no painel para recomeçar",
+    "responses": {
+     "204": {
+      "description": "apagado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "conv",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
     "security": [
      {
       "bearer": []
@@ -2349,6 +2450,488 @@
     "security": [
      {
       "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Visão geral do Radar: configuração, agentes, limites, buscas, números e empresas",
+    "responses": {
+     "200": {
+      "description": "visão geral"
+     },
+     "403": {
+      "description": "Radar não liberado para a conta"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/config": {
+   "put": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Configuração: agente de vendas, nossa empresa, tabela de preços, condições, limite diário e horário comercial",
+    "responses": {
+     "200": {
+      "description": "visão geral"
+     },
+     "400": {
+      "description": "inválido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "agentId": {
+          "type": "string"
+         },
+         "agency": {
+          "type": "string",
+          "description": "nome da nossa empresa"
+         },
+         "sender": {
+          "type": "string",
+          "description": "quem assina"
+         },
+         "prices": {
+          "type": "array",
+          "description": "[{ name, description, price }]"
+         },
+         "pitch": {
+          "type": "string",
+          "description": "condições: prazo, pagamento, portfólio"
+         },
+         "priceInFirstMessage": {
+          "type": "boolean"
+         },
+         "dailyLimit": {
+          "type": "integer",
+          "description": "1–60"
+         },
+         "startHour": {
+          "type": "integer"
+         },
+         "endHour": {
+          "type": "integer"
+         },
+         "days": {
+          "type": "array",
+          "description": "0=dom … 6=sáb"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/search": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Busca empresas por cidade, bairro e nicho (roda em segundo plano)",
+    "responses": {
+     "202": {
+      "description": "busca iniciada"
+     },
+     "409": {
+      "description": "já existe uma busca em andamento"
+     },
+     "429": {
+      "description": "limite"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "cidade": {
+          "type": "string"
+         },
+         "bairro": {
+          "type": "string"
+         },
+         "nicho": {
+          "type": "string",
+          "description": "ex.: barbearia"
+         }
+        },
+        "required": [
+         "cidade",
+         "nicho"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/prospects/{id}": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Empresa: análise do site, pesquisa, fotos, protótipo, mensagem e conversa",
+    "responses": {
+     "200": {
+      "description": "empresa"
+     },
+     "404": {
+      "description": "não encontrada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "put": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Edita mensagem, serviços, textos do protótipo, WhatsApp, anotações ou situação",
+    "responses": {
+     "200": {
+      "description": "empresa"
+     },
+     "409": {
+      "description": "não permitido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "message": {
+          "type": "string"
+         },
+         "services": {
+          "type": "array",
+          "description": "[{ name, price }]"
+         },
+         "headline": {
+          "type": "string"
+         },
+         "subheadline": {
+          "type": "string"
+         },
+         "about": {
+          "type": "string"
+         },
+         "whatsapp": {
+          "type": "string"
+         },
+         "notes": {
+          "type": "string"
+         },
+         "status": {
+          "type": "string",
+          "description": "novo|negociando|fechou|perdido|descartado"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Remove a empresa da lista",
+    "responses": {
+     "204": {
+      "description": "removida"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/prospects/{id}/prepare": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Manda para a IA de vendas: pesquisa, protótipo e rascunho da mensagem (segundo plano)",
+    "responses": {
+     "202": {
+      "description": "pesquisando"
+     },
+     "409": {
+      "description": "já pesquisando ou já enviada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/prospects/{id}/send": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Envia a primeira mensagem aprovada pelo WhatsApp do agente de vendas",
+    "responses": {
+     "200": {
+      "description": "empresa"
+     },
+     "409": {
+      "description": "falta algo (agente, número, horário…)"
+     },
+     "429": {
+      "description": "limite diário"
+     },
+     "502": {
+      "description": "WhatsApp fora do ar"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "message": {
+          "type": "string",
+          "description": "texto final (opcional)"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/prospects/{id}/optout": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Marca como \"não contatar\" (o número nunca mais é contatado)",
+    "responses": {
+     "200": {
+      "description": "empresa"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/p/{slug}": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Protótipo público do site (endereço secreto, não indexado)",
+    "responses": {
+     "200": {
+      "description": "HTML"
+     },
+     "404": {
+      "description": "não encontrado"
+     }
+    },
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/p/{slug}/foto/{i}": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Foto do protótipo (redireciona para a imagem)",
+    "responses": {
+     "302": {
+      "description": "imagem"
+     },
+     "404": {
+      "description": "não encontrada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "slug",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "i",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/p/sim-foto/{file}": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Ilustração do modo simulado",
+    "responses": {
+     "200": {
+      "description": "SVG"
+     }
+    },
+    "parameters": [
+     {
+      "name": "file",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
      }
     ]
    }

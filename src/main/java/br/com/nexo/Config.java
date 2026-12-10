@@ -92,5 +92,21 @@ public final class Config {
     public String waProvider() { return str("WA_PROVIDER", "simulated"); }
     public String evolutionUrl() { return str("EVOLUTION_URL", ""); }
     public String evolutionKey() { return str("EVOLUTION_KEY", ""); }
+    /** Radar: google (com GOOGLE_PLACES_API_KEY) ou simulated; vazio = google se houver a chave, senão simulado. */
+    public String radarProvider() { return str("RADAR_PROVIDER", "").toLowerCase(); }
+    public String googlePlacesKey() { return str("GOOGLE_PLACES_API_KEY", ""); }
+    public String googlePlacesBase() { return str("GOOGLE_PLACES_BASE_URL", "https://places.googleapis.com"); }
+    /** CPF/CNPJ (só números) das contas que usam o Radar, separados por vírgula. Vazio = todas as contas. */
+    public List<String> radarAccounts() { return list("RADAR_ACCOUNTS").stream().map(x -> x.replaceAll("\\D", "")).toList(); }
+    /**
+     * Teto mensal de chamadas ao Google Places, abaixo da cota gratuita de cada tipo (Text Search Enterprise e Place Photos: 1.000;
+     * Place Details Pro: 5.000). Chegou no teto, o Radar para de chamar o Google até o dia 1º. 0 = sem teto (vai cobrar).
+     */
+    public int googleFreeText() { return num("GOOGLE_FREE_TEXT", 900); }
+    public int googleFreePhotos() { return num("GOOGLE_FREE_PHOTOS", 900); }
+    public int googleFreeDetails() { return num("GOOGLE_FREE_DETAILS", 4500); }
+    /** Só para testes locais: deixa o Radar ler sites em endereços da rede interna. */
+    public boolean radarAllowPrivate() { return flag("RADAR_ALLOW_PRIVATE"); }
+
     public int waSimOpenSeconds() { return num("WA_SIM_OPEN_SECONDS", 12); }
 }

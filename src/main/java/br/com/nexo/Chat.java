@@ -25,6 +25,8 @@ public final class Chat {
         s.post("/api/conversations/:id/handoff", true, this::handoff);
         s.post("/api/conversations/:id/reply", true, this::humanReply);
         s.post("/webhook/whatsapp/:id", false, this::webhook);
+        s.get("/api/agents/:id/test/:conv", true, c -> c.json(200, testHistory(c, false)));
+        s.delete("/api/agents/:id/test/:conv", true, c -> { testHistory(c, true); c.empty(204); });
     }
 
     // ---------------------------------------------------------------- painel: testar o agente
@@ -35,9 +37,24 @@ public final class Chat {
         if (conv == null || !conv.matches("[\\w.:-]{1,64}")) conv = "default";
         if (app.limiter.limited("chat:" + c.user.document, 60, 60_000)) throw new ApiException(429, "Muitas mensagens em pouco tempo. Aguarde um instante.");
         Agent a = db.read(() -> AgentApi.own(db, c, id));
-        List<String> parts = handle(a, "teste:" + conv, "teste", c.user.name, "teste", msg.strip());
+        // o painel testa sem efeito: nada vai para Agenda, Registros, Avisos ou integrações. "sandbox": false só nos testes automáticos.
+        boolean sandbox = !Boolean.FALSE.equals(c.obj().get("sandbox"));
+        List<String> parts = handle(a, "teste:" + conv, "teste", c.user.name, "teste", msg.strip(), null, sandbox);
         boolean h = db.read(() -> db.s().conversations.values().stream().anyMatch(x -> x.agentId.equals(id) && x.key.equals("teste:" + conv2(c)) && x.handoff));
         c.json(200, Map.of("parts", parts, "handoff", h));
+    }
+    /** Histórico do "Testar agente" (para o painel mostrar a conversa depois de recarregar) ou apagar para recomeçar. */
+    private Object testHistory(Ctx c, boolean reset) {
+        String conv = c.params.get("conv");
+        if (conv == null || !conv.matches("[\\w.:-]{1,64}")) throw bad("Conversa inválida.");
+        return db.tx(() -> {
+            Agent a = AgentApi.own(db, c, c.params.get("id"));
+            Conversation v = db.s().conversations.values().stream().filter(x -> x.agentId.equals(a.id) && x.key.equals("teste:" + conv)).findFirst().orElse(null);
+            if (reset) { if (v != null) db.s().conversations.remove(v.id); return null; }
+            List<Map<String, Object>> msgs = new ArrayList<>();
+            if (v != null) for (Msg m : v.msgs) { Map<String, Object> o = new java.util.LinkedHashMap<>(); o.put("w", m.w); o.put("text", m.text); o.put("at", m.at); if (m.note != null) o.put("note", m.note); msgs.add(o); }
+            return Map.of("msgs", msgs, "handoff", v != null && v.handoff);
+        });
     }
     private static String conv2(Ctx c) { String v = c.str("conversationId"); return v == null || !v.matches("[\\w.:-]{1,64}") ? "default" : v; }
 
@@ -149,7 +166,9 @@ public final class Chat {
     public List<String> handle(Agent a, String key, String channel, String name, String contact, String text) { return handle(a, key, channel, name, contact, text, null); }
 
     /** image = { tipo MIME, base64 } quando o cliente mandou uma foto (o Claude a enxerga). */
-    public List<String> handle(Agent a, String key, String channel, String name, String contact, String text, String[] image) {
+    public List<String> handle(Agent a, String key, String channel, String name, String contact, String text, String[] image) { return handle(a, key, channel, name, contact, text, image, false); }
+
+    public List<String> handle(Agent a, String key, String channel, String name, String contact, String text, String[] image, boolean sandbox) {
         java.util.concurrent.locks.ReentrantLock lock = locks.computeIfAbsent(a.id + "|" + key, k -> new java.util.concurrent.locks.ReentrantLock());
         lock.lock();      // ReentrantLock, não synchronized: com threads virtuais, esperar dentro de synchronized trava o processador
         try {
@@ -183,9 +202,18 @@ public final class Chat {
             if (image != null && !h.isEmpty()) { String[] last = h.get(h.size() - 1); if (last[0].equals("user")) last[1] = text.startsWith("📷 ") && text.length() > 3 && !text.equals("📷 Imagem") ? text.substring(3) : "(o cliente enviou esta imagem)"; }
             Tools tools = new Tools(app, snap, ids[0]);
             tools.convName = name;
+            tools.sandbox = sandbox && channel.equals("teste");
             String reply = null;
+            // empresa contatada pelo Radar respondeu: a conversa é de venda (tabela de preços, protótipo, descadastro)
+            RadarApi.Sales sales = channel.equals("whatsapp") ? app.radar.salesFor(snap, contact) : null;
+            if (sales != null) {
+                tools.only = new java.util.HashSet<>(RadarApi.salesTools());
+                tools.only.add("save_lead");
+                reply = app.radar.onReply(sales, text, tools, ids[0]);
+            }
             String low = text.strip().toLowerCase().replaceAll("[.!\\s]+$", "");
-            if (low.matches("1|sim|confirmo|confirmado|confirma|ok|certo|pode ser|combinado")) { if (tools.confirmPending(true) != null) reply = "Confirmado! Te esperamos. Se precisar mudar, é só avisar."; }
+            if (reply != null) { /* resposta do Radar */ }
+            else if (low.matches("1|sim|confirmo|confirmado|confirma|ok|certo|pode ser|combinado")) { if (tools.confirmPending(true) != null) reply = "Confirmado! Te esperamos. Se precisar mudar, é só avisar."; }
             else if (low.matches("2|não|nao|cancelar|cancela|cancelo")) { if (tools.confirmPending(false) != null) reply = "Tudo bem, cancelei o seu horário. Se quiser marcar outro, é só falar."; }
             if (reply == null && app.budget.exceeded(snap.owner)) {
                 reply = "No momento o atendimento automático está indisponível. A equipe vai continuar com você por aqui.";
@@ -196,7 +224,7 @@ public final class Chat {
             }
             if (reply != null) { /* resposta fixa (lembrete ou limite): não chama a IA */ }
             else try {
-                final String sys = system(snap);
+                final String sys = sales != null ? sales.system() : system(snap);
                 final String[] img = image;
                 long t0 = System.nanoTime();
                 reply = app.gate.run(snap.owner, () -> app.ai.reply(sys, h, tools, img));

@@ -23,7 +23,27 @@ public class TestMain {
         @SuppressWarnings("unchecked") List<Object> l() { return (List<Object>) json; }
     }
 
+    /** O teste do painel roda em sandbox: aqui os testes pedem efeito real e confirmam as propostas de horário ("sim"), como um cliente faria. */
+    @SuppressWarnings("unchecked")
     static R call(String method, String path, String token, Object body, String... headers) throws Exception {
+        if ("/api/chat".equals(path) && body instanceof Map<?, ?> m && !m.containsKey("sandbox")) {
+            Map<String, Object> b2 = new LinkedHashMap<>((Map<String, Object>) m); b2.put("sandbox", false);
+            R r = call0(method, path, token, b2, headers);
+            if (r.status == 200 && String.valueOf(r.o().get("parts")).contains("É só responder sim")) { b2.put("message", "sim"); return call0(method, path, token, b2, headers); }
+            return r;
+        }
+        if (path.endsWith("/simulate-incoming") && body instanceof Map<?, ?> m && m.get("text") instanceof String) {
+            R r = call0(method, path, token, body, headers);
+            if (r.status == 200 && String.valueOf(r.o().get("parts")).contains("É só responder sim")) {
+                Map<String, Object> b2 = new LinkedHashMap<>((Map<String, Object>) m); b2.put("text", "sim");
+                return call0(method, path, token, b2, headers);
+            }
+            return r;
+        }
+        return call0(method, path, token, body, headers);
+    }
+
+    static R call0(String method, String path, String token, Object body, String... headers) throws Exception {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + path)).header("Content-Type", "application/json");
         if (token != null) b.header("Authorization", "Bearer " + token);
         for (int i = 0; i + 1 < headers.length; i += 2) b.header(headers[i], headers[i + 1]);

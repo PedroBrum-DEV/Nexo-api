@@ -72,7 +72,7 @@ public final class Models {
     public static class Exc { public String date, note; public boolean closed = true; public Integer start, end; }
     public static class Reminders { public boolean enabled = true; public int hoursBefore = 24; }
     /** Reuniões por vídeo: a IA agenda quando o cliente pede. link = sala fixa usada quando não há Google Agenda ligado. */
-    public static class Meetings { public boolean enabled = true; public String link; }
+    public static class Meetings { public boolean enabled = false; public String link; }   // desligado até o dono ligar (sem Google Agenda nem sala fixa a reunião sairia sem link)
 
     public static class Agent {
         public String id, owner, name, company, area, prompt, contact;
@@ -108,6 +108,7 @@ public final class Models {
         public long startedAt, updatedAt;
         public boolean handoff, awaitingHuman;   // atendente humano assumiu / cliente escreveu e ninguém respondeu ainda
         public List<Msg> msgs = new ArrayList<>();
+        public Appt sandboxAppt;                 // teste do painel: horário de mentira, fora da Agenda
     }
 
     public static class Req {
@@ -135,5 +136,64 @@ public final class Models {
     public static class Event {
         public String type, owner, agentId, service;   // booked | rescheduled | cancelled
         public long at, when;                          // at = quando aconteceu; when = horário do atendimento marcado
+    }
+
+    // ------------------------------------------------------------------ Radar: empresas para vender sites
+    /** Um pacote da nossa tabela de preços (a IA de vendas só usa estes valores). */
+    public static class PriceItem { public String name, description; public long cents; }
+
+    public static class RadarConfig {
+        public String agentId;                       // agente (número de WhatsApp) que faz a venda
+        public String agency = "", sender = "";      // nome da nossa empresa e de quem assina a mensagem
+        public List<PriceItem> prices = new ArrayList<>();
+        public String pitch = "";                    // prazo, forma de pagamento, portfólio, garantia…
+        public boolean priceInFirstMessage;          // mostrar o "a partir de" já na primeira mensagem
+        public int dailyLimit = 20;                  // primeiras mensagens por dia
+        public int startHour = 9, endHour = 18;      // horário comercial para o primeiro contato
+        public List<Integer> days = new ArrayList<>(List.of(1, 2, 3, 4, 5));
+    }
+
+    public static class RadarSearch {
+        public String id, cidade, bairro, nicho, status = "running", error;   // running | done | error
+        public int found, added, noSite, outdated, ok, skipped;
+        public long at, doneAt;
+    }
+
+    /** Estado do Radar de uma conta. */
+    public static class RadarState {
+        public String owner;
+        public RadarConfig config = new RadarConfig();
+        public List<RadarSearch> searches = new ArrayList<>();
+        public List<String> optOuts = new ArrayList<>();      // números que pediram para não receber mais mensagens
+        public List<Long> sentLog = new ArrayList<>();        // horários dos primeiros contatos (limite diário)
+    }
+
+    /** Chamadas ao Google Places no mês (chave "2026-12|text"), para ficar dentro da cota gratuita. */
+    public static class UsageRow { public String key; public int n; }
+
+    /** Foto real: do site da empresa ou do Google (com autoria, exibida junto da foto). */
+    public static class Photo { public String src, url, ref, author, authorUri; public boolean own; }
+    public static class Service { public String name, price; }     // price exatamente como apareceu na fonte (ex.: "R$ 150"); null = sem preço
+
+    public static class Prospect {
+        public String id, owner, searchId, placeId;
+        public String name, nicho, cidade, bairro, address, phone, whatsapp, website, mapsUrl, primaryType, hours;
+        public Double rating; public int reviews;
+        public boolean inBairro = true;
+        public String siteStatus = "pendente";      // pendente | sem_site | so_redes | fora_do_ar | ultrapassado | ok
+        public int siteScore;                       // 0–100: quanto maior, mais o site precisa de um novo
+        public List<String> siteIssues = new ArrayList<>();
+        public List<Photo> photos = new ArrayList<>();
+        public long photosAt;
+        // pesquisa feita pela IA de vendas
+        public String summary, headline, subheadline, about, logo, color, instagram, facebook, email;
+        public List<Service> services = new ArrayList<>();
+        public List<String> highlights = new ArrayList<>();
+        public long researchedAt;
+        public String slug;                         // endereço público do protótipo: /p/{slug}
+        public String message;                      // primeira mensagem (rascunho que você aprova)
+        public String status = "novo";              // novo | preparando | pronto | enviado | respondeu | negociando | fechou | perdido | descartado | nao_contatar
+        public String agentId, convId, notes, error;
+        public long createdAt, updatedAt, sentAt, repliedAt;
     }
 }

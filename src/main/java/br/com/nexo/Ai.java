@@ -17,6 +17,9 @@ public interface Ai {
     String reply(String system, List<String[]> history, Tools tools, String[] image) throws Exception;
     String name();
 
+    /** Uma resposta só, sem ferramentas (pesquisa do Radar). usage recebe {tokens de entrada, de saída}. null = este provedor não escreve textos livres. */
+    default String complete(String system, String user, int maxTokens, java.util.function.BiConsumer<Long, Long> usage) throws Exception { return null; }
+
     /** AI_PROVIDER = anthropic | groq | rules; sem ele, vale a primeira chave encontrada (Anthropic, depois Groq), senão regras simples. */
     static Ai create(Config cfg) {
         String p = cfg.aiProvider();
@@ -59,7 +62,7 @@ public interface Ai {
                 body.put("model", model); body.put("max_tokens", 1024); body.put("temperature", 0.3); body.put("messages", msgs);
                 if (!defs.isEmpty() && image == null) { body.put("tools", defs); body.put("tool_choice", "auto"); }
                 Map<String, Object> out = (Map<String, Object>) Json.parse(post(body));
-                if (out.get("usage") instanceof Map<?, ?> u) tools.usage(u.get("prompt_tokens") instanceof Number a ? a.longValue() : 0, u.get("completion_tokens") instanceof Number b ? b.longValue() : 0);
+                if (out.get("usage") instanceof Map<?, ?> u) tools.usage(u.get("prompt_tokens") instanceof Number a ? a.longValue() : 0L, u.get("completion_tokens") instanceof Number b ? b.longValue() : 0L);
                 Map<String, Object> msg = (Map<String, Object>) ((Map<String, Object>) ((List<Object>) out.get("choices")).get(0)).get("message");
                 List<Object> calls = msg.get("tool_calls") instanceof List<?> l ? (List<Object>) l : List.of();
                 String text = msg.get("content") instanceof String t ? t : "";
@@ -74,6 +77,17 @@ public interface Ai {
                 }
             }
             return "Desculpe, não consegui concluir isso agora. A equipe vai continuar com você.";
+        }
+
+        @SuppressWarnings("unchecked")
+        public String complete(String system, String user, int maxTokens, java.util.function.BiConsumer<Long, Long> usage) throws Exception {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", cfg.groqModel()); body.put("max_tokens", maxTokens); body.put("temperature", 0.4);
+            body.put("messages", List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", user)));
+            Map<String, Object> out = (Map<String, Object>) Json.parse(post(body));
+            if (out.get("usage") instanceof Map<?, ?> u && usage != null) usage.accept(u.get("prompt_tokens") instanceof Number a ? a.longValue() : 0L, u.get("completion_tokens") instanceof Number b ? b.longValue() : 0L);
+            Map<String, Object> msg = (Map<String, Object>) ((Map<String, Object>) ((List<Object>) out.get("choices")).get(0)).get("message");
+            return msg.get("content") instanceof String t ? t.strip() : "";
         }
 
         /** Envia; se o limite gratuito estourar (429), espera o tempo que o serviço pedir (até 8 s) e tenta de novo, no máximo 2 vezes. */
@@ -100,6 +114,22 @@ public interface Ai {
         private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
         Claude(Config cfg) { this.cfg = cfg; }
         public String name() { return "Claude (" + cfg.anthropicModel() + ")"; }
+
+        @SuppressWarnings("unchecked")
+        public String complete(String system, String user, int maxTokens, java.util.function.BiConsumer<Long, Long> usage) throws Exception {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("model", cfg.anthropicModel()); body.put("max_tokens", maxTokens); body.put("system", system); body.put("messages", List.of(Map.of("role", "user", "content", user)));
+            HttpRequest rq = HttpRequest.newBuilder(URI.create(cfg.anthropicBase().replaceAll("/+$", "") + "/v1/messages")).timeout(Duration.ofSeconds(90))
+                .header("x-api-key", cfg.anthropicKey()).header("anthropic-version", "2023-06-01").header("content-type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(Json.write(body))).build();
+            HttpResponse<String> res = http.send(rq, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() >= 300) throw new IllegalStateException("Anthropic respondeu " + res.statusCode() + ": " + res.body());
+            Map<String, Object> out = (Map<String, Object>) Json.parse(res.body());
+            if (out.get("usage") instanceof Map<?, ?> u && usage != null) usage.accept(u.get("input_tokens") instanceof Number a ? a.longValue() : 0L, u.get("output_tokens") instanceof Number b ? b.longValue() : 0L);
+            StringBuilder t = new StringBuilder();
+            for (Object o : (List<Object>) out.get("content")) if (o instanceof Map<?, ?> m && "text".equals(m.get("type"))) t.append(m.get("text"));
+            return t.toString().strip();
+        }
 
         @SuppressWarnings("unchecked")
         public String reply(String system, List<String[]> history, Tools tools, String[] image) throws Exception {
@@ -145,12 +175,19 @@ public interface Ai {
     /** Sem chave de IA: entende poucos pedidos (agendar, remarcar, cancelar, perguntas) e usa as mesmas ferramentas. */
     final class Rules implements Ai {
         private static final Pattern TIME = Pattern.compile("(?<![\\d/])(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?(?!\\d)");
-        private static final Pattern DMY = Pattern.compile("(\\d{1,2})/(\\d{1,2})");
+        private static final Pattern DMY = Pattern.compile("(?<!\\d)(\\d{1,2})/(\\d{1,2})(?!\\d)");
         private static final Pattern MEETING = Pattern.compile("reuni[aã]o|videochamada|chamada de v[ií]deo|\\bmeet\\b|\\bcall\\b|time de desenvolvimento|conversar com (o|a) (time|equipe)");
+        /** Proposta feita na mensagem anterior, à espera do "sim": "Posso marcar … 11/12 às 14:00". */
+        private static final Pattern PROPOSAL = Pattern.compile("Posso (marcar|mudar|remarcar)( a reunião)?[^0-9]*(\\d{2})/(\\d{2}) às (\\d{2}:\\d{2})");
+        private static final Pattern YES = Pattern.compile("^(sim|s|pode|pode sim|pode marcar|isso|isso mesmo|confirmo|confirma|confirmado|ok|okay|beleza|blz|perfeito|fechado|combinado|certo|claro|show|bora|isso ai|pode ser|fechou)( (sim|pode|obrigad[oa]|por favor|marcar|confirmo|isso))*$");
+        private static final Pattern COMPLAINT = Pattern.compile("reclama|p[ée]ssim|horr[ií]vel|absurd|insatisfeit|descaso|vergonha|muito ruim|pior atendimento|decepcion|desrespeit|procon");
         private static final String[] WD = {"domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"};
+        private static final String[] DOW = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"};
+        private static final Set<String> STOP = Set.of("voces", "voce", "quanto", "quantos", "quantas", "custa", "custo", "valor", "valores", "preco", "precos", "qual", "quais", "como", "onde", "quando", "aqui", "para", "pelo", "pela", "isso", "esse", "essa", "este", "esta", "tem", "tenho", "fazem", "faz", "sobre", "gostaria", "queria", "quero", "saber", "informacao", "informacoes", "duvida", "pergunta", "favor", "obrigado", "obrigada", "atende", "atendem", "atendimento", "mais", "muito", "tambem", "entao", "agora", "dias", "ainda");
         public String name() { return "regras simples (defina ANTHROPIC_API_KEY para usar a IA)"; }
 
         private static String norm(String s) { return s.toLowerCase(); }
+        static String fold(String s) { return java.text.Normalizer.normalize(s == null ? "" : s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(); }
 
         /** Procura uma data na frase; null se não achar. */
         static LocalDate findDate(String t, LocalDate today) {
@@ -159,9 +196,20 @@ public interface Ai {
             if (t.contains("amanhã") || t.contains("amanha")) return today.plusDays(1);
             if (t.contains("hoje")) return today;
             Matcher m = DMY.matcher(t);
-            if (m.find()) { try { LocalDate d = LocalDate.of(today.getYear(), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1))); return d.isBefore(today) ? d.plusYears(1) : d; } catch (RuntimeException e) { /* segue */ } }
+            if (m.find()) { try { LocalDate d = LocalDate.of(today.getYear(), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1))); return d.isBefore(today) ? d.plusYears(1) : d; } catch (RuntimeException e) { return null; } }
             for (int i = 0; i < 7; i++) if (t.contains(WD[i])) {
                 for (int k = 1; k <= 7; k++) { LocalDate d = today.plusDays(k); if (d.getDayOfWeek().getValue() % 7 == i) return d; }
+            }
+            return null;
+        }
+        /** Data que não dá para usar ("ontem", "31/02"): devolve a explicação; null se está tudo bem. */
+        static String badDate(String t) {
+            String l = norm(t);
+            if (l.matches(".*\\b(ontem|anteontem)\\b.*")) return "Essa data já passou. Qual outro dia fica bom para você?";
+            Matcher m = DMY.matcher(l);
+            if (m.find()) {
+                try { LocalDate.of(2024, Integer.parseInt(m.group(2)), Integer.parseInt(m.group(1))); }   // 2024 é bissexto: 29/02 vale
+                catch (RuntimeException e) { return "Não encontrei o dia " + m.group() + " no calendário. Pode conferir a data?"; }
             }
             return null;
         }
@@ -171,13 +219,47 @@ public interface Ai {
             int h = Integer.parseInt(m.group(1)), mi = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
             return h > 23 || mi > 59 ? null : String.format("%02d:%02d", h, mi);
         }
+        private static String label(LocalDate d, String time) { return DOW[d.getDayOfWeek().getValue() % 7].toLowerCase() + ", " + String.format("%02d/%02d", d.getDayOfMonth(), d.getMonthValue()) + " às " + time; }
+
+        private static List<String> words(String s) {
+            List<String> out = new ArrayList<>();
+            for (String w : fold(s).split("[^a-z0-9]+")) if (w.length() >= 4 && !STOP.contains(w)) out.add(w.length() > 5 ? w.substring(0, 5) : w);
+            return out;
+        }
+        /** Linha das instruções do negócio que responde à pergunta (modo sem IA). null se nenhuma bate o bastante. */
+        static String fromPrompt(String question, String prompt) {
+            if (prompt == null) return null;
+            List<String> q = words(question);
+            if (q.isEmpty()) return null;
+            int need = Math.min(2, q.size()), best = 0; String hit = null;
+            for (String line : prompt.split("\\n")) {
+                String l = line.strip();
+                if (l.isEmpty() || l.contains("[") || l.endsWith(":")) continue;
+                Set<String> lw = new HashSet<>(words(l));
+                int score = 0; for (String w : new LinkedHashSet<>(q)) if (lw.contains(w)) score++;
+                if (score > best) { best = score; hit = l; }
+            }
+            if (best < need || hit == null) return null;
+            hit = hit.replaceFirst("^[-•*]\\s*", "");
+            return hit.endsWith(".") ? hit : hit + ".";
+        }
+        /** Serviço citado pelo cliente que aparece nas instruções ("- Limpeza: R$ 150"); null se nenhum. */
+        static String serviceIn(String text, String prompt) {
+            if (prompt == null) return null;
+            Matcher m = Pattern.compile("(?m)^\\s*[-•*]\\s*([^:\\n]{2,40}):").matcher(prompt);
+            String t = fold(text);
+            while (m.find()) { String sv = m.group(1).strip(); if (!sv.contains("[") && t.contains(fold(sv))) return sv; }
+            return null;
+        }
 
         public String reply(String system, List<String[]> history, Tools tools, String[] image) {
             if (image != null) return "Recebi a imagem, mas neste modo eu só consigo ler texto. Pode me contar o que você precisa?";
             ZoneId z = ZoneId.of(system.contains("ZONA=") ? system.replaceAll("(?s).*ZONA=(\\S+).*", "$1") : "America/Sao_Paulo");
             LocalDate today = LocalDate.now(z);
-            String last = history.get(history.size() - 1)[1], l = norm(last);
+            String last = history.get(history.size() - 1)[1], l = norm(last).strip();
+            String prev = history.size() >= 2 && history.get(history.size() - 2)[0].equals("assistant") ? history.get(history.size() - 2)[1] : "";
             String contact = tools.agent.contact == null || tools.agent.contact.isBlank() ? "a equipe" : tools.agent.contact;
+            String first = convName(history, tools).split("\\s+")[0];
             boolean canMeet = tools.agent.slots != null && tools.defs().stream().anyMatch(d -> "schedule_meeting".equals(d.get("name")));
             boolean sched = tools.agent.slots != null && (canMeet || tools.defs().stream().anyMatch(d -> "book_appointment".equals(d.get("name"))));
             boolean meeting = canMeet && history.stream().anyMatch(h -> h[0].equals("user") && MEETING.matcher(norm(h[1])).find());
@@ -185,23 +267,48 @@ public interface Ai {
                 tools.run("request_human", Map.of("reason", "O cliente pediu para falar com uma pessoa"));
                 return "Claro, vou chamar alguém da equipe para continuar com você. Já já te respondem por aqui.";
             }
+            if (COMPLAINT.matcher(fold(last)).find()) {
+                tools.run("log_request", Map.of("kind", "reclamacao", "title", "Reclamação de " + first, "text", last));
+                tools.run("request_human", Map.of("reason", "Reclamação do cliente"));
+                return "Sinto muito por isso, " + first + ". Já avisei a equipe e uma pessoa vai falar com você por aqui para resolver.";
+            }
             if (sched) {
-                String time = findTime(last);
-                LocalDate date = findDate(last, today);
-                if (date == null) for (int i = history.size() - 2; i >= 0 && date == null; i--) if (history.get(i)[0].equals("user")) date = findDate(history.get(i)[1], today);
-                if (l.contains("cancel") ) return tools.run("cancel_appointment", Map.of()).startsWith("Agendamento") ? "Pronto, cancelei o seu horário. Se quiser marcar outro, é só falar." : "Não encontrei um horário marcado por aqui para cancelar.";
-                boolean resched = l.contains("remarc") || l.contains("mudar") || l.contains("trocar");
-                if (time != null && date != null) {
-                    if (meeting && !resched) {
-                        String r = tools.run("schedule_meeting", Map.of("date", date.toString(), "time", time, "name", convName(history, tools), "topic", "Reunião com o time"));
-                        if (!r.startsWith("Reunião agendada")) return friendly(r, tools, date);
-                        String first = convName(history, tools).split("\\s+")[0];
-                        return "Combinado, " + first + "! Sua reunião ficou marcada para " + String.format("%02d/%02d", date.getDayOfMonth(), date.getMonthValue()) + " às " + time + "."
+                // o cliente aceitou a proposta da mensagem anterior: agora sim marca
+                Matcher pm = PROPOSAL.matcher(prev);
+                String yes = fold(l).replaceAll("[!.,]+", "").strip();
+                if (pm.find() && YES.matcher(yes).matches() && findTime(yes) == null) {
+                    LocalDate d = LocalDate.of(today.getYear(), Integer.parseInt(pm.group(4)), Integer.parseInt(pm.group(3)));
+                    if (d.isBefore(today)) d = d.plusYears(1);
+                    String time = pm.group(5);
+                    boolean resched = !pm.group(1).equals("marcar");
+                    if (pm.group(2) != null && !resched) {
+                        String r = tools.run("schedule_meeting", Map.of("date", d.toString(), "time", time, "name", convName(history, tools), "topic", "Reunião com o time"));
+                        if (!r.startsWith("Reunião agendada")) return friendly(r, tools, d);
+                        return "Combinado, " + first + "! Sua reunião ficou marcada para " + label(d, time) + "."
                             + (tools.meetLink != null ? "\n\nEsse é o link da chamada: " + tools.meetLink : "\n\nO link da chamada eu te envio por aqui antes do horário.");
                     }
-                    String r = tools.run(resched ? "reschedule_appointment" : "book_appointment", resched ? Map.of("date", date.toString(), "time", time) : Map.of("date", date.toString(), "time", time, "name", convName(history, tools), "service", tools.agent.name.isEmpty() ? "Atendimento" : "Atendimento"));
-                    if (resched && tools.meetLink != null && r.startsWith("Reunião remarcada")) return "Pronto, remarquei a reunião para " + String.format("%02d/%02d", date.getDayOfMonth(), date.getMonthValue()) + " às " + time + ". O link da chamada continua o mesmo: " + tools.meetLink;
-                    return r.startsWith("Agendado") || r.startsWith("Remarcado") ? r.replaceFirst("^(Agendado|Remarcado)", "$1 — está tudo certo. ") + " Se precisar mudar, me avise." : friendly(r, tools, date);
+                    String service = Optional.ofNullable(serviceInHistory(history, tools.agent.prompt)).orElse("Atendimento");
+                    String r = tools.run(resched ? "reschedule_appointment" : "book_appointment", resched ? Map.of("date", d.toString(), "time", time) : Map.of("date", d.toString(), "time", time, "name", convName(history, tools), "service", service));
+                    if (resched && tools.meetLink != null && r.startsWith("Reunião remarcada")) return "Pronto! Remarquei a reunião para " + label(d, time) + ". O link da chamada continua o mesmo: " + tools.meetLink;
+                    if (r.startsWith("Agendado")) return "Pronto, " + first + "! Agendado para " + label(d, time) + (service.equals("Atendimento") ? "" : " (" + service + ")") + ". Se precisar mudar, é só me avisar.";
+                    if (r.startsWith("Remarcado")) return "Pronto! Remarcado para " + label(d, time) + ". Se precisar mudar de novo, é só avisar.";
+                    return friendly(r, tools, d);
+                }
+                String bad = badDate(last);
+                if (bad != null) return bad;
+                String time = findTime(last);
+                LocalDate date = findDate(last, today);
+                // data de mensagens anteriores só vale se esta mensagem continua o pedido de horário ("às 10h", "quero marcar")
+                boolean asking = time != null || l.contains("agendar") || l.contains("marcar") || l.contains("horário") || l.contains("horario") || l.contains("remarc");
+                if (date == null && asking) for (int i = history.size() - 2; i >= 0 && date == null; i--) if (history.get(i)[0].equals("user")) date = findDate(history.get(i)[1], today);
+                if (l.contains("cancel")) return tools.run("cancel_appointment", Map.of()).startsWith("Agendamento") ? "Pronto, cancelei o seu horário. Se quiser marcar outro, é só falar." : "Não encontrei um horário marcado por aqui para cancelar.";
+                boolean resched = l.contains("remarc") || l.contains("mudar") || l.contains("trocar");
+                if (time != null && date != null) {
+                    // confere se está livre e pede confirmação antes de marcar
+                    if (!tools.free(date).contains(time)) return friendly("não está livre", tools, date);
+                    if (meeting && !resched) return "Posso marcar a reunião para " + label(date, time) + " em nome de " + convName(history, tools) + "? É só responder sim.";
+                    return resched ? "Posso mudar o seu horário para " + label(date, time) + "? É só responder sim."
+                                   : "Posso marcar " + label(date, time) + " em nome de " + convName(history, tools) + "? É só responder sim.";
                 }
                 if (date != null || l.contains("agendar") || l.contains("marcar") || MEETING.matcher(l).find() || l.contains("horário") || l.contains("horario") || l.contains("consulta") || resched) {
                     LocalDate d = date;
@@ -209,18 +316,31 @@ public interface Ai {
                     if (d == null) return "No momento não tenho horários livres. " + contact + " pode ajudar.";
                     List<String> f = tools.free(d);
                     tools.run("check_availability", Map.of("date", d.toString()));
-                    return f.isEmpty() ? "Nesse dia não tenho horários livres. Qual outro dia fica melhor?" : "Em " + String.format("%02d/%02d", d.getDayOfMonth(), d.getMonthValue()) + " tenho: " + String.join(", ", f.subList(0, Math.min(6, f.size()))) + ". Qual prefere?";
+                    String dia = String.format("%02d/%02d", d.getDayOfMonth(), d.getMonthValue());
+                    String why = f.isEmpty() ? tools.whyClosed(d) : null;
+                    if (why != null) return "Em " + dia + " " + (why.startsWith("não ") ? why : "estamos fechados: " + why) + ". Qual outro dia fica melhor?";
+                    return f.isEmpty() ? "Em " + dia + " não tenho horários livres. Qual outro dia fica melhor?" : "Em " + dia + " tenho: " + String.join(", ", f.subList(0, Math.min(6, f.size()))) + ". Qual prefere?";
                 }
             }
+            String known = fromPrompt(last, tools.agent.prompt);
+            if (known != null && (last.contains("?") || last.length() > 12)) return "Pelo que tenho aqui: " + known + " Posso ajudar em mais alguma coisa?";
             if (l.matches(".*\\b(oi|olá|ola|bom dia|boa tarde|boa noite)\\b.*") && !last.contains("?"))
                 return "Oi! Eu sou " + tools.agent.name + (sched ? ". Posso ajudar a marcar, remarcar ou cancelar um horário. O que você precisa?" : ". Como posso ajudar?");
             if (last.contains("?") || last.length() > 12) {
-                String title = last.length() > 40 ? last.substring(0, 40) : last;
+                String[] ws = last.strip().split("\\s+");
+                String title = String.join(" ", Arrays.copyOf(ws, Math.min(6, ws.length))).replaceAll("[?!.,]+$", "");
                 if (tools.defs().stream().anyMatch(d -> "log_request".equals(d.get("name"))))
                     tools.run("log_request", Map.of("kind", "pergunta", "title", title, "text", last));
-                return "Essa eu não sei te dizer por aqui. Deixei registrado para a equipe, e " + contact + " pode ajudar.";
+                return "Essa eu não sei te dizer por aqui. Deixei registrado para a equipe" + (contact.equals("a equipe") ? "." : ", e " + contact + " pode ajudar.");
             }
             return "Pode me contar um pouco mais? Assim eu te ajudo melhor.";
+        }
+
+        /** Serviço citado no pedido de horário (só as duas últimas mensagens do cliente: a do pedido e a do "sim"). */
+        private static String serviceInHistory(List<String[]> h, String prompt) {
+            int seen = 0;
+            for (int i = h.size() - 1; i >= 0 && seen < 2; i--) if (h.get(i)[0].equals("user")) { seen++; String s = serviceIn(h.get(i)[1], prompt); if (s != null) return s; }
+            return null;
         }
 
         /** Em modo regras não há modelo para interpretar instruções internas: traduz o erro da ferramenta para o cliente. */
@@ -228,11 +348,18 @@ public interface Ai {
             if (r.contains("não está livre")) {
                 List<String> f = tools.free(d);
                 String dia = String.format("%02d/%02d", d.getDayOfMonth(), d.getMonthValue());
+                String why = f.isEmpty() ? tools.whyClosed(d) : null;
+                if (why != null) return "Em " + dia + " " + (why.startsWith("não ") ? why : "estamos fechados: " + why) + ". Qual outro dia fica melhor?";
                 return f.isEmpty() ? "Esse horário não está livre e " + dia + " não tem outros disponíveis. Qual outro dia fica melhor?"
                         : "Esse horário não está livre. Em " + dia + " tenho: " + String.join(", ", f.subList(0, Math.min(6, f.size()))) + ". Qual prefere?";
             }
             return r.replaceAll("\\s*Consulte[^.]*\\.", "").strip();
         }
-        private static String convName(List<String[]> h, Tools t) { return t.convName == null || t.convName.isBlank() ? "Cliente" : t.convName; }
+        private static final Pattern MY_NAME = Pattern.compile("(?:meu nome [ée]|me chamo|aqui [ée] (?:o |a )?|sou (?:o |a )?)([A-ZÀ-Ú][a-zà-ú]+(?: [A-ZÀ-Ú][a-zà-ú]+)?)");
+        /** Nome que o cliente disse na conversa ("sou João", "meu nome é Ana Lima"); senão o do contato. */
+        private static String convName(List<String[]> h, Tools t) {
+            for (int i = h.size() - 1; i >= 0; i--) if (h.get(i)[0].equals("user")) { Matcher m = MY_NAME.matcher(h.get(i)[1]); if (m.find()) return m.group(1); }
+            return t.convName == null || t.convName.isBlank() ? "Cliente" : t.convName;
+        }
     }
 }

@@ -37,6 +37,7 @@ public class MeetTest {
     static String agendaAgent(String tok, Map<String, Object> extra) throws Exception {
         Map<String, Object> b = new LinkedHashMap<>(Map.of("name", "Sofia", "area", "agendamento", "company", "Nexo Dev", "prompt", "Somos uma software house. Atendemos de segunda a sexta.", "contact", "dev@nexo.com", "closeHolidays", false,
             "slots", Map.of("days", List.of(0, 1, 2, 3, 4, 5, 6), "start", 8, "end", 17, "step", 30)));
+        b.put("meetings", Map.of("enabled", true));      // reuniões vêm desligadas por padrão; aqui o teste liga
         b.putAll(extra);
         R r = call("POST", "/api/agents", tok, b);
         eq("criar agente de agenda " + extra.keySet(), r.status(), 201);

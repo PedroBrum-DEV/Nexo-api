@@ -9,4 +9,5 @@ javac -d out-test -cp out $(find src/test -name '*.java')
 java -cp out:out-test br.com.nexo.TestMain
 java -cp out:out-test br.com.nexo.MeetTest
 java -cp out:out-test br.com.nexo.SupabaseTest
+java -cp out:out-test br.com.nexo.RadarTest
 java -cp out:out-test br.com.nexo.LoadTest

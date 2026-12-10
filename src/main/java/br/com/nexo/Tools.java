@@ -17,6 +17,10 @@ public final class Tools {
     public String meetLink, meetWhen;
     /** Ações feitas nesta rodada (viram a nota da mensagem do agente). */
     public final List<List<String>> notes = new ArrayList<>();
+    /** Teste do painel: as ferramentas respondem como no WhatsApp, mas nada vai para a Agenda, Registros, Avisos ou integrações. */
+    public boolean sandbox;
+    /** Só estas ferramentas (conversa de venda do Radar); null = as da área do agente. */
+    public Set<String> only;
 
     public Tools(App app, Agent agent, String convId) { this.app = app; this.agent = agent; this.convId = convId; }
 
@@ -36,6 +40,7 @@ public final class Tools {
             for (String t : MEET_TOOLS) if (!have.contains(t)) out.add(def(t));
         }
         out.add(def("request_human"));
+        if (only != null) out.removeIf(d -> !only.contains((String) d.get("name")));
         return out;
     }
 
@@ -75,6 +80,7 @@ public final class Tools {
     public String run(String name, Map<String, Object> in) {
         try {
             boolean allowed = name.equals("request_human") || app.areas.list(agent.area, "tools").contains(name) || (meetingsOn() && MEET_TOOLS.contains(name));
+            if (only != null && !only.contains(name)) allowed = false;
             if (!allowed) return "Ferramenta indisponível para este agente.";
             return switch (name) {
                 case "check_availability" -> check(str(in, "date"));
@@ -147,6 +153,8 @@ public final class Tools {
         return "não atendemos nesse dia da semana";
     }
     public List<String> free(LocalDate d) { return db().read(() -> freeLocked(d)); }
+    /** Motivo de o dia estar fechado (feriado, dia sem atendimento…) ou null. */
+    public String whyClosed(LocalDate d) { return db().read(() -> closedReason(d)); }
 
     private String check(String date) {
         if (agent.slots == null) return "Este agente não tem horários configurados.";
@@ -158,7 +166,9 @@ public final class Tools {
     }
     private String days() { StringBuilder b = new StringBuilder(); for (int x : agent.slots.days) b.append(b.length() > 0 ? ", " : "").append(DOW[x]); return b.toString(); }
 
+    private Conversation conv() { return db().s().conversations.get(convId); }
     private Appt current() {
+        if (sandbox) { Conversation c = conv(); return c != null && c.sandboxAppt != null && "booked".equals(c.sandboxAppt.status) ? c.sandboxAppt : null; }
         return db().s().appts.values().stream().filter(a -> a.agentId.equals(agent.id) && convId.equals(a.conv) && a.status.equals("booked")).findFirst().orElse(null);
     }
 
@@ -173,9 +183,14 @@ public final class Tools {
             Appt a = new Appt();
             a.id = "ap-" + Security.shortId(); a.owner = agent.owner; a.agentId = agent.id; a.conv = convId; a.name = cut(name, 80);
             a.service = cut(service == null || service.isBlank() ? app.areas.text(agent.area, "label") : service, 80); a.start = start; a.createdAt = System.currentTimeMillis();
+            Conversation c = conv();
+            if (sandbox) {
+                if (c != null) c.sandboxAppt = a;
+                note("Agendou (teste)", fmt(start, zone()).substring(0, 3) + " " + t.format(DateTimeFormatter.ofPattern("HH:mm")) + " · nada foi salvo", 1);
+                return "Agendado para " + fmt(start, zone()) + " (" + a.service + ") em nome de " + a.name + ".";
+            }
             db().s().appts.put(a.id, a);
             event("booked", a);
-            Conversation c = db().s().conversations.get(convId);
             if (c != null) c.outcome = "agendou";
             note("Agendou", fmt(start, zone()).substring(0, 3) + " " + t.format(DateTimeFormatter.ofPattern("HH:mm")) + " · " + a.service, 1);
             app.notifier.notify(agent.owner, "appointment", "Novo agendamento", a.name + " · " + fmt(start, zone()) + " · " + a.service, a.id, false);
@@ -186,6 +201,7 @@ public final class Tools {
     }
 
     private void event(String type, Appt a) {
+        if (sandbox) return;
         Event e = new Event();
         e.type = type; e.owner = a.owner; e.agentId = a.agentId; e.service = a.service; e.at = System.currentTimeMillis(); e.when = a.start;
         db().s().events.add(e);
@@ -212,7 +228,7 @@ public final class Tools {
             }
             return "Remarcado para " + fmt(a.start, zone()) + ".";
         });
-        if (post[0] != null) { String ev = (String) post[0]; long st = (Long) post[1]; int dur = (Integer) post[2]; Thread.startVirtualThread(() -> app.meet.move(ev, st, dur, zone())); }
+        if (post[0] != null && !sandbox) { String ev = (String) post[0]; long st = (Long) post[1]; int dur = (Integer) post[2]; Thread.startVirtualThread(() -> app.meet.move(ev, st, dur, zone())); }
         return msg;
     }
 
@@ -230,7 +246,7 @@ public final class Tools {
             if ("reuniao".equals(a.kind)) ev[0] = a.eventId;
             return "Agendamento de " + fmt(a.start, zone()) + " cancelado.";
         });
-        if (ev[0] != null) Thread.startVirtualThread(() -> app.meet.cancel(ev[0]));
+        if (ev[0] != null && !sandbox) Thread.startVirtualThread(() -> app.meet.cancel(ev[0]));
         return msg;
     }
 
@@ -256,6 +272,7 @@ public final class Tools {
             Conversation c = db().s().conversations.get(convId);
             if (c != null && "whatsapp".equals(c.channel)) a.phone = c.contact;
             a.start = d.atTime(t).atZone(zone()).toInstant().toEpochMilli(); a.createdAt = System.currentTimeMillis();
+            if (sandbox) { if (c != null) c.sandboxAppt = a; box[0] = a; return null; }
             db().s().appts.put(a.id, a);
             event("booked", a);
             if (c != null) c.outcome = "agendou";
@@ -264,6 +281,10 @@ public final class Tools {
         });
         if (err != null) return err;
         Appt a = box[0];
+        if (sandbox) {
+            note("Agendou reunião (teste)", fmt(a.start, zone()).substring(0, 3) + " " + hhmm + " · nada foi salvo", 1);
+            return "Reunião agendada para " + fmt(a.start, zone()) + " em nome de " + a.name + " (" + about + "). Isto é um teste: o link da chamada não é gerado agora. Diga ao cliente que o link chega por aqui antes do horário e NUNCA invente um link.";
+        }
         String empresa = agent.company == null || agent.company.isBlank() ? agent.name : agent.company;
         String desc = "Reunião agendada pelo agente " + agent.name + " no Nexo.\nCliente: " + a.name + (a.phone != null ? " (WhatsApp " + a.phone + ")" : "") + "\nAssunto: " + about;
         // a chamada de rede acontece fora da transação: o horário já está reservado, então ninguém marca por cima
@@ -284,6 +305,7 @@ public final class Tools {
     private String lead(String name, String interest, String temp, String notes) {
         if (interest == null || interest.isBlank()) return "Falta o interesse do cliente.";
         String tt = List.of("frio", "morno", "quente").contains(temp) ? temp : "morno";
+        if (sandbox) { note("Registrou lead (teste)", tt + " · " + cut(interest, 40), null); return "Lead registrado (" + tt + ")."; }
         String[] leadId = new String[1];
         db().tx(() -> {
             Lead l = db().s().leads.values().stream().filter(x -> convId.equals(x.conv)).findFirst().orElseGet(() -> {
@@ -302,6 +324,7 @@ public final class Tools {
     private String logRequest(String kind, String title, String text) {
         if (title == null || title.isBlank() || text == null || text.isBlank()) return "Falta título ou texto.";
         String k = KINDS.contains(kind) ? kind : "pergunta";
+        if (sandbox) { note("Registrou " + k.replace("reclamacao", "reclamação") + " (teste)", cut(title, 40) + " · nada foi salvo", 1); return "Registrado para a equipe."; }
         String key = agent.id + "|" + k + "|" + title.toLowerCase().replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
         boolean[] fresh = {false};
         db().tx(() -> {
@@ -319,12 +342,13 @@ public final class Tools {
         });
         note("Registrou " + k.replace("reclamacao", "reclamação"), cut(title, 40), 1);
         if (fresh[0]) hook("request.created", Map.of("agentId", agent.id, "conversationId", convId, "kind", k, "title", cut(title, 80), "text", cut(text, 500)));
-        if (fresh[0]) app.notifier.notify(agent.owner, "request", k.equals("reclamacao") ? "Nova reclamação" : "Novo registro para a equipe", cut(title, 80) + ": " + cut(text, 120), convId, true);
+        if (fresh[0]) app.notifier.notify(agent.owner, "request", k.equals("reclamacao") ? "Nova reclamação" : "Novo registro para a equipe", text.strip().toLowerCase().startsWith(title.strip().toLowerCase()) ? cut(text, 160) : cut(title, 80) + ": " + cut(text, 120), convId, true);
         return "Registrado para a equipe.";
     }
 
     private String doc(String label, String title, String content) {
         if (title == null || content == null || content.isBlank()) return "Falta título ou conteúdo.";
+        if (sandbox) { note("Gerou documento (teste)", cut(title, 40), 1); return label + " gerado. Diga ao cliente que a equipe vai enviá-lo."; }
         db().tx(() -> {
             Doc d = new Doc(); d.id = "dc-" + Security.shortId(); d.owner = agent.owner; d.agentId = agent.id; d.conv = convId;
             d.title = cut(label + ": " + title, 120); d.content = cut(content, 20_000); d.at = System.currentTimeMillis();
@@ -337,7 +361,7 @@ public final class Tools {
     /** Tokens gastos numa chamada da IA, somados ao consumo do mês da conta. */
     public void usage(long in, long out) { app.budget.record(agent.owner, in, out); }
 
-    private void hook(String event, Map<String, Object> data) { app.hooks.emit(agent.owner, event, data); }
+    private void hook(String event, Map<String, Object> data) { if (sandbox) return; app.hooks.emit(agent.owner, event, data); }
 
     private Map<String, Object> apptData(Appt a) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -370,11 +394,10 @@ public final class Tools {
             if (a == null || !"pending".equals(a.confirm)) return null;
             if (yes) {
                 a.confirm = "yes";
-                Event e = new Event(); e.type = "confirmed"; e.owner = a.owner; e.agentId = a.agentId; e.service = a.service; e.at = System.currentTimeMillis(); e.when = a.start;
-                db().s().events.add(e);
+                if (!sandbox) { Event e = new Event(); e.type = "confirmed"; e.owner = a.owner; e.agentId = a.agentId; e.service = a.service; e.at = System.currentTimeMillis(); e.when = a.start; db().s().events.add(e); }
                 note("Confirmou", fmt(a.start, zone()) + " · " + a.service, 1);
                 hook("appointment.confirmed", apptData(a));
-                app.notifier.notify(agent.owner, "appointment", "Presença confirmada", a.name + " · " + fmt(a.start, zone()), a.id, false);
+                if (!sandbox) app.notifier.notify(agent.owner, "appointment", "Presença confirmada", a.name + " · " + fmt(a.start, zone()), a.id, false);
                 return "Confirmado";
             }
             return cancel();

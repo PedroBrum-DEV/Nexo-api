@@ -34,6 +34,9 @@ public final class Db {
         public List<Event> events = new ArrayList<>();
         public List<Notif> notifications = new ArrayList<>();
         public List<String> seen = new ArrayList<>();                          // ids de mensagens do WhatsApp já tratadas
+        public Map<String, RadarState> radar = new LinkedHashMap<>();         // por documento (dono)
+        public Map<String, Prospect> prospects = new LinkedHashMap<>();
+        public Map<String, UsageRow> googleUsage = new LinkedHashMap<>();    // chamadas ao Google Places por mês e tipo
     }
 
     private final ReentrantLock lock = new ReentrantLock();

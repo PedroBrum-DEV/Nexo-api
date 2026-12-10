@@ -28,7 +28,8 @@ public final class AuthApi {
         s.post("/api/auth/register", false, this::register);
         s.post("/api/auth/login", false, this::login);
         s.post("/api/auth/refresh", true, this::refresh);
-        s.get("/api/me", true, c -> c.json(200, publicUser(c.user)));
+        s.post("/api/auth/logout", true, c -> { db.tx(() -> { db.s().sessions.remove(c.session.id); }); c.empty(204); });
+        s.get("/api/me", true, c -> c.json(200, me(c.user)));
         s.put("/api/auth/password", true, this::changePassword);
         s.post("/api/auth/forgot", false, this::forgot);
         s.post("/api/auth/forgot/verify", false, this::verify);
@@ -51,15 +52,16 @@ public final class AuthApi {
         if (claims == null) throw unauthorized();
         String sid = String.valueOf(claims.get("sid")), sub = String.valueOf(claims.get("sub"));
         long now = System.currentTimeMillis();
-        boolean ok = db.tx(() -> {
+        // só leitura: gravar aqui marcaria o banco como alterado a cada requisição e regravaria tudo
+        boolean ok = db.read(() -> {
             Session ses = db.s().sessions.get(sid);
             User u = db.s().users.get(sub);
             if (ses == null || u == null || !ses.document.equals(sub) || ses.expiresAt < now) return false;
-            if (now - ses.lastSeen > MIN) ses.lastSeen = now;
             c.session = ses; c.user = u;
             return true;
         });
         if (!ok) throw unauthorized();
+        if (now - db.read(() -> c.session.lastSeen) > MIN) db.tx(() -> { c.session.lastSeen = now; });
     }
 
     static Map<String, Object> publicUser(User u) {
@@ -81,10 +83,17 @@ public final class AuthApi {
         return s;
     }
 
+    /** Usuário + o que a conta pode usar (o app esconde o Radar quando não está liberado). */
+    Map<String, Object> me(User u) {
+        Map<String, Object> m = publicUser(u);
+        m.put("features", Map.of("radar", app.radar.allowed(u)));
+        return m;
+    }
+
     private Map<String, Object> issue(User u, Session s) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("token", sec.sign(u.document, s.id, ttl()));
-        m.put("user", publicUser(u));
+        m.put("user", me(u));
         return m;
     }
 
@@ -272,6 +281,9 @@ public final class AuthApi {
             s.leads.values().removeIf(x -> x.owner.equals(d));
             s.docs.values().removeIf(x -> x.owner.equals(d));
             s.events.removeIf(x -> x.owner.equals(d));
+            s.notifications.removeIf(x -> x.owner.equals(d));        // avisos guardam nome, telefone e horário de clientes
+            s.radar.remove(d);
+            s.prospects.values().removeIf(x -> x.owner.equals(d));
             s.sessions.values().removeIf(x -> x.document.equals(d));
             s.resets.remove(d);
             s.users.remove(d);
@@ -296,6 +308,9 @@ public final class AuthApi {
             m.put("appointments", s.appts.values().stream().filter(x -> x.owner.equals(d)).toList());
             m.put("leads", s.leads.values().stream().filter(x -> x.owner.equals(d)).toList());
             m.put("documents", s.docs.values().stream().filter(x -> x.owner.equals(d)).toList());
+            m.put("notifications", s.notifications.stream().filter(x -> x.owner.equals(d)).toList());
+            m.put("radar", s.radar.get(d));
+            m.put("radarCompanies", s.prospects.values().stream().filter(x -> x.owner.equals(d)).toList());
             return m;
         });
         c.json(200, out);

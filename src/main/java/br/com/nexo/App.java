@@ -25,6 +25,7 @@ public final class App {
     public final Hooks hooks;
     public final Meet meet;
     public final Scheduler scheduler;
+    public final RadarApi radar;
     public final ZoneId zone;
     private Http.Server server;
     private final long startedAt = System.currentTimeMillis();
@@ -53,6 +54,7 @@ public final class App {
         this.meet = new Meet(cfg);
         this.chat = new Chat(this);
         this.scheduler = new Scheduler(this);
+        this.radar = new RadarApi(this);
     }
 
     public java.util.List<String> routeList() { return server.routeList(); }
@@ -64,7 +66,7 @@ public final class App {
         server.get("/health", false, c -> c.json(200, java.util.Map.of("ok", true)));
         server.get("/health/ready", false, c -> {
             boolean ok = db.writable();
-            c.json(ok ? 200 : 503, java.util.Map.of("ok", ok, "uptimeSeconds", (System.currentTimeMillis() - startedAt) / 1000, "whatsapp", wa.name(), "ia", ai.name().startsWith("Claude") ? "claude" : ai.name().startsWith("Groq") ? "groq" : "regras"));
+            c.json(ok ? 200 : 503, java.util.Map.of("ok", ok, "uptimeSeconds", (System.currentTimeMillis() - startedAt) / 1000, "whatsapp", wa.name(), "ia", ai.name().startsWith("Claude") ? "claude" : ai.name().startsWith("Groq") ? "groq" : "regras", "radar", radar.places.name()));
         });
         server.get("/openapi.json", false, c -> {
             try (var in = App.class.getResourceAsStream("/openapi.json")) { c.raw(200, "application/json; charset=utf-8", in.readAllBytes(), null); } catch (java.io.IOException e) { throw new IllegalStateException(e); }
@@ -84,6 +86,7 @@ public final class App {
         plans.routes(server);
         new ExportApi(this).routes(server);
         chat.routes(server);
+        radar.routes(server);
         int port = server.start(cfg.port());
         if (!cfg.flag("DISABLE_SCHEDULER")) scheduler.start();
         Thread.ofPlatform().daemon().name("sweeper").start(() -> {

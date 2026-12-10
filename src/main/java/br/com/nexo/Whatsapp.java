@@ -29,6 +29,8 @@ public final class Whatsapp {
         void send(Agent a, String to, String text) throws Exception;
         /** Baixa a mídia de uma mensagem recebida: { tipo MIME, base64 }. */
         String[] media(Agent a, String messageId) throws Exception;
+        /** O número tem WhatsApp? Devolve o número como o WhatsApp o conhece (o 9º dígito pode mudar) ou null. */
+        default String exists(Agent a, String number) throws Exception { return number; }
     }
 
     public static Gateway create(Config cfg) {
@@ -72,6 +74,8 @@ public final class Whatsapp {
         public void logout(Agent a) {}
         public void remove(Agent a) {}
         public String[] media(Agent a, String messageId) { throw new UnsupportedOperationException("O modo simulado não guarda mídia."); }
+        /** Simulado: celular brasileiro (DDD + 9 + 8 dígitos) tem WhatsApp; fixo não. */
+        public String exists(Agent a, String number) { return number.matches("55\\d{2}9\\d{8}") ? number : null; }
         public void send(Agent a, String to, String text) { outbox.add(new Sent(a.id, to, text)); if (outbox.size() > 200) outbox.remove(0); }
     }
 
@@ -133,6 +137,16 @@ public final class Whatsapp {
             Map<String, Object> r = call("POST", "/chat/getBase64FromMediaMessage/" + inst(a), Map.of("message", Map.of("key", Map.of("id", messageId)), "convertToMp4", false));
             if (!(r.get("base64") instanceof String b) || b.isBlank()) throw new IllegalStateException("A Evolution não devolveu a mídia.");
             return new String[]{r.get("mimetype") instanceof String m ? m : "application/octet-stream", b.contains(",") ? b.substring(b.indexOf(',') + 1) : b};
+        }
+        @SuppressWarnings("unchecked")
+        public String exists(Agent a, String number) throws Exception {
+            Map<String, Object> r = call("POST", "/chat/whatsappNumbers/" + inst(a), Map.of("numbers", List.of(number)));
+            Object d = r.get("data");
+            if (d instanceof List<?> l) for (Object o : l) if (o instanceof Map<?, ?> m && Boolean.TRUE.equals(m.get("exists"))) {
+                String jid = m.get("jid") instanceof String j ? j : number;
+                return jid.replaceAll("\\D.*$", "").isEmpty() ? number : jid.replaceAll("@.*$", "").replaceAll("\\D", "");
+            }
+            return null;
         }
         public void send(Agent a, String to, String text) throws Exception { call("POST", "/message/sendText/" + inst(a), Map.of("number", to, "text", text)); }
     }

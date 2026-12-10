@@ -28,13 +28,15 @@ public class SupabaseTest {
 
     static void parseSchema() throws Exception {
         String cur = null;
-        for (String raw : Files.readAllLines(Path.of("db/supabase/001_schema.sql"))) {
+        List<String> lines = new ArrayList<>();
+        try (var files = Files.list(Path.of("db/supabase"))) { for (Path f : files.filter(x -> x.toString().endsWith(".sql")).sorted().toList()) lines.addAll(Files.readAllLines(f)); }
+        for (String raw : lines) {
             String line = raw.replaceAll("--.*$", "").strip();
             Matcher m = Pattern.compile("^create table if not exists public\\.(\\w+) \\($").matcher(line);
             if (m.find()) { cur = m.group(1); schema.put(cur, new ArrayList<>()); continue; }
             if (cur == null) continue;
             if (line.startsWith(");")) { cur = null; continue; }
-            if (line.isEmpty() || line.startsWith("unique") || line.startsWith("primary")) continue;
+            if (line.isEmpty() || line.startsWith("unique") || line.startsWith("primary key")) continue;
             Matcher c = Pattern.compile("^(\"?\\w+\"?)\\s+(\\w+)(.*?),?$").matcher(line);
             if (!c.find()) continue;
             String name = c.group(1).replace("\"", ""), rest = c.group(3);

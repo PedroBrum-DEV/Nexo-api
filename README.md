@@ -7,7 +7,7 @@ Back-end do Nexo (repositório `nexo-back`), usado pelo app e pela versão web (
 ```bash
 cp .env.example .env     # edite; depois: export $(grep -v '^#' .env | xargs)
 ./run.sh                 # compila e sobe em http://localhost:3000
-./run-tests.sh           # mais de 440 verificações ponta a ponta + teste de carga (sobe o servidor de verdade)
+./run-tests.sh           # mais de 540 verificações ponta a ponta + teste de carga (sobe o servidor de verdade)
 ```
 
 Produção (API + HTTPS automático + WhatsApp): veja `deploy/` (Docker Compose + Caddy), `render.yaml` (Render) e `docs/RUNBOOK.md`. Documentação das rotas: `GET /openapi.json` (conferida por teste contra as rotas reais).
@@ -45,6 +45,10 @@ Aponte o front para ele: `EXPO_PUBLIC_API_URL=https://SUA-API` no repositório `
 | `ALLOW_PRIVATE_WEBHOOKS` | false | só para desenvolvimento: libera webhooks de saída para a rede interna |
 | `WA_PROVIDER` | `simulated` | `simulated` ou `evolution` |
 | `EVOLUTION_URL` · `EVOLUTION_KEY` | vazio | Evolution API (quando `WA_PROVIDER=evolution`) |
+| `GOOGLE_PLACES_API_KEY` | vazio | **Radar**: busca de empresas no Google Places (Text Search, API nova). Ative a "Places API (New)" no Google Cloud. Sem a chave, o Radar roda **simulado** (empresas fictícias). |
+| `GOOGLE_FREE_TEXT` · `GOOGLE_FREE_PHOTOS` · `GOOGLE_FREE_DETAILS` | 900 · 900 · 4500 | Teto mensal de chamadas ao Google, **abaixo da cota gratuita** (1.000 · 1.000 · 5.000). Chegou no teto, o Radar para de chamar o Google até o dia 1º. `0` = sem teto (pode gerar cobrança). Veja "Google Places sem custo" abaixo |
+| `RADAR_PROVIDER` | vazio | `google` ou `simulated`; vazio = google se houver a chave |
+| `RADAR_ACCOUNTS` | vazio (todas) | CPF/CNPJ (só números, separados por vírgula) das contas que usam o Radar. **Defina em produção**: sem isso, todo cliente do Nexo vê o Radar |
 
 ## Rotas
 
@@ -122,3 +126,23 @@ Erros vêm como `{ "error": "mensagem em português" }`. Rotas com 🔒 pedem `A
 - Se o Supabase cair, o servidor tenta de novo com espera crescente e alerta; `/health/ready` fica falso após 5 falhas seguidas. Uma queda do servidor perde no máximo o que ainda não foi enviado (menos de 1 s); o desligamento normal envia tudo.
 - `DATA_KEY` criptografa só o arquivo local. No Supabase, mensagens e dados ficam em texto (senhas continuam só como hash), protegidos pelo RLS e pela criptografia de disco do Supabase.
 - Testes: `SupabaseTest` usa um PostgREST falso que lê o SQL e recusa coluna inexistente, NOT NULL, chave estrangeira e `check`.
+
+## Radar (empresas para vender sites)
+
+1. **Busca** (`POST /api/radar/search`): cidade, bairro (opcional) e nicho. O Google Places devolve até 60 empresas; as fechadas, repetidas e as que pediram para sair ficam de fora.
+2. **Análise do site**, para cada empresa: `sem_site`, `so_redes` (o Google leva para Instagram/Facebook), `fora_do_ar`, `ultrapassado` (sem HTTPS, sem versão para celular, © antigo, tabelas/Flash, jQuery 1.x, lento…) ou `ok`. A nota de 0 a 100 ordena a lista (piores primeiro).
+3. **IA de vendas** (`POST /api/radar/prospects/:id/prepare`): lê o site atual (página inicial + até 2 internas), junta as fotos reais (do site e do Google, com a autoria das fotos de clientes), os serviços e preços **escritos no site**, e monta o protótipo em `/p/:slug` (endereço secreto, não indexado). Preço, serviço ou número que a IA escrever e não estiver na fonte é descartado.
+4. **Você aprova** a mensagem e clica em enviar (`POST …/send`): sai pelo WhatsApp do agente de vendas escolhido, dentro do horário comercial e do limite diário, sempre com a opção de responder SAIR.
+5. **Resposta**: a conversa cai no agente de vendas com a **sua tabela de preços** (o único valor que a IA cita). Sem IA configurada, a conversa passa direto para a equipe. "SAIR", "não tenho interesse" e parecidos marcam a empresa como "não contatar" para sempre.
+
+Supabase: rode `db/supabase/002_radar.sql` no SQL Editor. Sem essa migração a API sobe assim mesmo e avisa no log; o Radar fica só na memória.
+
+### Google Places sem custo
+
+Cada página de busca (até 20 empresas) conta como 1 chamada "Text Search Enterprise", porque o Radar precisa de site e telefone; cada foto do Google conta como 1 "Place Photo". As duas têm 1.000 chamadas grátis por mês. O servidor conta tudo (tabela `radar_usage`) e para em 900, com folga. As miniaturas da lista não usam fotos do Google, e cada protótipo usa no máximo 4.
+
+Para garantir de vez, no Google Cloud:
+1. Crie um projeto, ative a **Places API (New)** e crie a chave em "Credenciais". Restrinja a chave à Places API (New).
+2. O Google exige uma conta de faturamento (cartão), mesmo dentro da cota gratuita.
+3. Em **IAM e administrador > Cotas**, filtre por "Places API (New)" e baixe os limites diários de Text Search e de Place Photos para **30 por dia** cada (≈ 900 por mês). Assim o próprio Google recusa o que passar, mesmo se algo fugir do contador do servidor.
+4. Em **Faturamento > Orçamentos e alertas**, crie um orçamento de R$ 1 com alerta por e-mail.

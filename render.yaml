@@ -28,6 +28,14 @@ services:
         sync: false
       - key: GROQ_API_KEY        # IA grátis para o período de testes (console.groq.com)
         sync: false
+      - key: GOOGLE_PLACES_API_KEY  # Radar: busca de empresas (Places API (New) no Google Cloud). Vazio = Radar simulado
+        sync: false
+      - key: GOOGLE_FREE_TEXT    # teto mensal abaixo da cota grátis do Google (1.000): o Radar para antes de cobrar
+        value: "900"
+      - key: GOOGLE_FREE_PHOTOS
+        value: "900"
+      - key: RADAR_ACCOUNTS      # CPF/CNPJ (só números) de quem usa o Radar; vazio = todas as contas veem
+        sync: false
       # --- fixos ---
       - key: JAVA_TOOL_OPTIONS   # o plano gratuito tem 512 MB: limita a memória do Java para o Render não matar o processo
         value: -Xmx256m -XX:+UseSerialGC -XX:MaxMetaspaceSize=96m
