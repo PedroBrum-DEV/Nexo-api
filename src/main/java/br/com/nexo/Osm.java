@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
  */
 final class Osm implements Places.Provider {
     private final Config cfg;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(12)).followRedirects(HttpClient.Redirect.NORMAL).build();
     private final Map<String, double[]> areas = new ConcurrentHashMap<>();
     private static final Object NOMINATIM_LOCK = new Object();
     private static long lastNominatim;
@@ -146,51 +146,85 @@ final class Osm implements Places.Provider {
 
     /** O lugar não existe no mapa (mensagem para a tela). */
     static final class NotFound extends RuntimeException { NotFound(String m) { super(m); } }
+    /** Os servidores do mapa não responderam (mensagem para a tela; o detalhe vai para o log). */
+    static final class Down extends RuntimeException { Down(String m, Throwable cause) { super(m, cause); } }
 
     /** Caixa do bairro/cidade no mapa: {sul, oeste, norte, leste}. Bairros que viram um ponto ganham ~1,2 km em volta. */
     @SuppressWarnings("unchecked")
     double[] area(String place) throws Exception {
         String key = InsightsApi.fold(place).strip();
         if (areas.containsKey(key)) { double[] a = areas.get(key); return a.length == 0 ? null : a; }
+        double[] box = null;
+        boolean answered = false;
+        Exception fail = null;
+        try { box = nominatim(place); answered = true; } catch (Exception e) { fail = e; System.err.println("[radar] Nominatim: " + e); }
+        if (!answered) {
+            // Nominatim fora do ar: Photon (outro localizador gratuito sobre o OpenStreetMap)
+            try { box = photon(place); answered = true; } catch (Exception e) { if (fail == null) fail = e; System.err.println("[radar] Photon: " + e); }
+        }
+        if (box == null && !answered) throw new Down("Os servidores do mapa não responderam agora. Tente de novo em 1 minuto.", fail);
+        areas.put(key, box == null ? new double[0] : box);
+        if (areas.size() > 2000) areas.clear();
+        return box;
+    }
+
+    /** Caixa com folga mínima (~1,2 km) e máxima (~40 km) em volta do centro. */
+    private static double[] fit(double s, double n, double w, double e, double lat, double lon) {
+        if (n - s < 0.01 || e - w < 0.01) { s = Math.min(s, lat - 0.011); n = Math.max(n, lat + 0.011); w = Math.min(w, lon - 0.012); e = Math.max(e, lon + 0.012); }
+        if (n - s > 0.4) { s = Math.max(s, lat - 0.2); n = Math.min(n, lat + 0.2); }
+        if (e - w > 0.4) { w = Math.max(w, lon - 0.2); e = Math.min(e, lon + 0.2); }
+        return new double[]{s, w, n, e};
+    }
+
+    @SuppressWarnings("unchecked")
+    private double[] nominatim(String place) throws Exception {
         synchronized (NOMINATIM_LOCK) {                       // regra do Nominatim: no máximo 1 consulta por segundo
             long wait = lastNominatim + 1100 - System.currentTimeMillis();
             if (wait > 0) Thread.sleep(wait);
             lastNominatim = System.currentTimeMillis();
         }
         String url = cfg.osmNominatim().replaceAll("/+$", "") + "/search?format=jsonv2&limit=1&countrycodes=br&accept-language=pt-BR&q=" + URLEncoder.encode(place + ", Brasil", StandardCharsets.UTF_8);
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).header("User-Agent", agent()).GET().build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).header("User-Agent", agent()).header("Accept", "application/json").GET().build(), HttpResponse.BodyHandlers.ofString());
         if (r.statusCode() >= 300) throw new IllegalStateException("Nominatim respondeu " + r.statusCode());
         List<Object> l = (List<Object>) Json.parse(r.body());
-        double[] box = new double[0];
-        if (!l.isEmpty() && l.get(0) instanceof Map<?, ?> m && m.get("boundingbox") instanceof List<?> bb && bb.size() == 4) {
-            double s = d(bb.get(0)), n = d(bb.get(1)), w = d(bb.get(2)), e = d(bb.get(3));
-            double lat = d(m.get("lat")), lon = d(m.get("lon"));
-            if (n - s < 0.01 || e - w < 0.01) { s = Math.min(s, lat - 0.011); n = Math.max(n, lat + 0.011); w = Math.min(w, lon - 0.012); e = Math.max(e, lon + 0.012); }
-            // cidade enorme: limita a ~40 km em volta do centro para a consulta não estourar
-            if (n - s > 0.4) { s = Math.max(s, lat - 0.2); n = Math.min(n, lat + 0.2); }
-            if (e - w > 0.4) { w = Math.max(w, lon - 0.2); e = Math.min(e, lon + 0.2); }
-            box = new double[]{s, w, n, e};
-        }
-        areas.put(key, box);
-        if (areas.size() > 2000) areas.clear();
-        return box.length == 0 ? null : box;
+        if (!l.isEmpty() && l.get(0) instanceof Map<?, ?> m && m.get("boundingbox") instanceof List<?> bb && bb.size() == 4)
+            return fit(d(bb.get(0)), d(bb.get(1)), d(bb.get(2)), d(bb.get(3)), d(m.get("lat")), d(m.get("lon")));
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private double[] photon(String place) throws Exception {
+        String url = cfg.osmPhoton().replaceAll("/+$", "") + "/api/?limit=1&q=" + URLEncoder.encode(place + ", Brasil", StandardCharsets.UTF_8);
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).header("User-Agent", agent()).header("Accept", "application/json").GET().build(), HttpResponse.BodyHandlers.ofString());
+        if (r.statusCode() >= 300) throw new IllegalStateException("Photon respondeu " + r.statusCode());
+        Map<String, Object> res = (Map<String, Object>) Json.parse(r.body());
+        if (!(res.get("features") instanceof List<?> f) || f.isEmpty() || !(f.get(0) instanceof Map<?, ?> ft)) return null;
+        if (!(ft.get("geometry") instanceof Map<?, ?> g) || !(g.get("coordinates") instanceof List<?> c) || c.size() < 2) return null;
+        double lon = d(c.get(0)), lat = d(c.get(1));
+        if (ft.get("properties") instanceof Map<?, ?> pr && pr.get("extent") instanceof List<?> ex && ex.size() == 4)   // [oeste, norte, leste, sul]
+            return fit(d(ex.get(3)), d(ex.get(1)), d(ex.get(0)), d(ex.get(2)), lat, lon);
+        return fit(lat, lat, lon, lon, lat, lon);
     }
 
     private static double d(Object o) { return o instanceof Number n ? n.doubleValue() : Double.parseDouble(String.valueOf(o)); }
 
-    /** Tenta cada servidor Overpass; ocupado (429/504) ou fora do ar → próximo. */
+    /** Tenta cada servidor Overpass (duas vezes cada); ocupado (429/504) ou fora do ar → próximo. */
     private String post(String ql) throws Exception {
         Exception last = null;
-        for (String u : cfg.osmOverpass()) {
-            try {
-                HttpRequest rq = HttpRequest.newBuilder(URI.create(u)).timeout(Duration.ofSeconds(60)).header("User-Agent", agent())
-                    .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(ql, StandardCharsets.UTF_8))).build();
-                HttpResponse<String> r = http.send(rq, HttpResponse.BodyHandlers.ofString());
-                if (r.statusCode() == 200) return r.body();
-                last = new IllegalStateException("Overpass respondeu " + r.statusCode());
-            } catch (Exception e) { last = e; }
+        for (int round = 0; round < 2; round++) {
+            for (String u : cfg.osmOverpass()) {
+                try {
+                    HttpRequest rq = HttpRequest.newBuilder(URI.create(u)).timeout(Duration.ofSeconds(70)).header("User-Agent", agent()).header("Accept", "application/json")
+                        .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString("data=" + URLEncoder.encode(ql, StandardCharsets.UTF_8))).build();
+                    HttpResponse<String> r = http.send(rq, HttpResponse.BodyHandlers.ofString());
+                    if (r.statusCode() == 200 && r.body().stripLeading().startsWith("{")) return r.body();
+                    last = new IllegalStateException(u + " respondeu " + r.statusCode() + ": " + r.body().substring(0, Math.min(160, r.body().length())).replaceAll("\\s+", " "));
+                } catch (Exception e) { last = e; }
+                System.err.println("[radar] Overpass: " + last);
+            }
+            if (round == 0) Thread.sleep(2500);
         }
-        throw last != null ? last : new IllegalStateException("nenhum servidor Overpass configurado");
+        throw new Down("O mapa está ocupado agora. Tente de novo em 1 minuto.", last);
     }
 
     @SuppressWarnings("unchecked")

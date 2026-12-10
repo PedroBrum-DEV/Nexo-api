@@ -378,14 +378,18 @@ public final class RadarApi {
                 }
                 rs.status = "done"; rs.doneAt = System.currentTimeMillis();
             });
+        } catch (Osm.Down e) {
+            System.err.println("[radar] mapa fora: " + e.getCause());
+            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
         } catch (Osm.NotFound e) {
             db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
         } catch (Places.OverBudget e) {
             db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = "A cota gratuita do Google deste mês acabou. O Radar volta a buscar no dia 1º, sem nenhuma cobrança."; });
         } catch (Exception e) {
             System.err.println("[radar] busca falhou: " + e);
+            e.printStackTrace();
             String msg = String.valueOf(e.getMessage());
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = google() && (msg.contains("403") || msg.contains("401")) ? "O Google recusou a chave (confira GOOGLE_PLACES_API_KEY e se a Places API (New) está ativada)." : "Não consegui buscar agora. Tente de novo em instantes."; });
+            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = google() && (msg.contains("403") || msg.contains("401")) ? "O Google recusou a chave (confira GOOGLE_PLACES_API_KEY e se a Places API (New) está ativada)." : "A busca falhou (" + (msg.length() > 120 ? msg.substring(0, 120) : msg) + "). Tente de novo em 1 minuto."; });
         }
     }
 

@@ -456,7 +456,9 @@ public class RadarTest {
             String body = new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8), path = ex.getRequestURI().toString();
             oReq.add(new String[]{ex.getRequestMethod(), path, java.net.URLDecoder.decode(body, java.nio.charset.StandardCharsets.UTF_8), String.valueOf(ex.getRequestHeaders().getFirst("User-Agent"))});
             String resp; int code = 200;
-            if (path.startsWith("/nominatim/search")) resp = path.contains("Inexistente") ? "[]" : "[{\"lat\":\"-25.4410\",\"lon\":\"-49.2900\",\"boundingbox\":[\"-25.4500\",\"-25.4300\",\"-49.3000\",\"-49.2800\"]}]";
+            if (path.startsWith("/nominatim/search") && (path.contains("Fallback") || path.contains("Caiu"))) { code = 503; resp = "busy"; }
+            else if (path.startsWith("/photon/api")) { if (path.contains("Caiu")) { code = 503; resp = "busy"; } else resp = "{\"features\":[{\"geometry\":{\"coordinates\":[-49.29,-25.44]},\"properties\":{\"extent\":[-49.30,-25.43,-49.28,-25.45]}}]}"; }
+            else if (path.startsWith("/nominatim/search")) resp = path.contains("Inexistente") ? "[]" : "[{\"lat\":\"-25.4410\",\"lon\":\"-49.2900\",\"boundingbox\":[\"-25.4500\",\"-25.4300\",\"-49.3000\",\"-49.2800\"]}]";
             else if (path.startsWith("/ocupado")) { code = 429; resp = "too many"; }
             else resp = "{\"elements\":["
                 + "{\"type\":\"node\",\"id\":1,\"lat\":-25.44,\"lon\":-49.29,\"tags\":{\"name\":\"Barbearia do Zé\",\"shop\":\"hairdresser\",\"phone\":\"+55 41 99911-2233\",\"addr:street\":\"Rua Bispo Dom José\",\"addr:housenumber\":\"100\",\"opening_hours\":\"Tu-Sa 09:00-19:00\"}},"
@@ -475,7 +477,7 @@ public class RadarTest {
         });
         osSite.start(); osite[0] = osSite.getAddress().getPort();
         String ob = "http://127.0.0.1:" + os.getAddress().getPort();
-        app = start(Map.of("RADAR_PROVIDER", "openstreetmap", "OSM_NOMINATIM_URL", ob + "/nominatim", "OSM_OVERPASS_URL", ob + "/ocupado," + ob + "/overpass", "RADAR_ALLOW_PRIVATE", "true"));
+        app = start(Map.of("RADAR_PROVIDER", "openstreetmap", "OSM_NOMINATIM_URL", ob + "/nominatim", "OSM_PHOTON_URL", ob + "/photon", "OSM_OVERPASS_URL", ob + "/ocupado," + ob + "/overpass", "RADAR_ALLOW_PRIVATE", "true"));
         String to = (String) call("POST", "/api/auth/register", null, reg(cpf(925), "osm@exemplo.com", "senha1234")).o().get("token");
         Map<String, Object> oprov = m(call("GET", "/api/radar", to, null).o().get("provider"));
         eq("provedor openstreetmap", oprov.get("search"), "openstreetmap");
@@ -516,6 +518,14 @@ public class RadarTest {
         waitFor(() -> { try { return !"running".equals(m(l(call("GET", "/api/radar", to, null).o().get("searches")).get(0)).get("status")); } catch (Exception e) { return false; } });
         Map<String, Object> bad1 = m(l(call("GET", "/api/radar", to, null).o().get("searches")).get(0));
         check("cidade fora do mapa explicada: " + bad1.get("error"), "error".equals(bad1.get("status")) && String.valueOf(bad1.get("error")).contains("Não achei Cidade Inexistente"));
+        call("POST", "/api/radar/search", to, Map.of("cidade", "Fallback", "nicho", "barbearia"));
+        waitFor(() -> { try { return !"running".equals(m(l(call("GET", "/api/radar", to, null).o().get("searches")).get(0)).get("status")); } catch (Exception e) { return false; } });
+        Map<String, Object> fb = m(l(call("GET", "/api/radar", to, null).o().get("searches")).get(0));
+        check("Nominatim fora do ar: acha a cidade pelo Photon: " + fb, "done".equals(fb.get("status")));
+        call("POST", "/api/radar/search", to, Map.of("cidade", "Caiu", "nicho", "barbearia"));
+        waitFor(() -> { try { return !"running".equals(m(l(call("GET", "/api/radar", to, null).o().get("searches")).get(0)).get("status")); } catch (Exception e) { return false; } });
+        Map<String, Object> dn = m(l(call("GET", "/api/radar", to, null).o().get("searches")).get(0));
+        check("mapa todo fora: explica e pede para tentar de novo: " + dn.get("error"), "error".equals(dn.get("status")) && String.valueOf(dn.get("error")).contains("servidores do mapa não responderam"));
         app.stop(); os.stop(0); osSite.stop(0);
 
         // ------------------------------------------------------------ correções do teste ao vivo
