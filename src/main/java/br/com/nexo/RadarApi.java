@@ -35,6 +35,7 @@ public final class RadarApi {
         this.app = app; this.db = app.db;
         this.places = Places.create(app.cfg);
         this.fetcher = SiteCheck.create(app.cfg, places.simulated());
+        this.asaas = new Payments.Asaas(app.cfg);
         if (places instanceof Places.Google g) g.meter = this::take;
     }
 
@@ -55,6 +56,9 @@ public final class RadarApi {
             return true;
         });
     }
+    /** Só o Google cobra: conta e trava as chamadas dele. */
+    private boolean google() { return places.name().equals("google"); }
+
     private Map<String, Object> usageView() {
         Map<String, Object> m = new LinkedHashMap<>();
         for (String k : List.of("text", "photo", "details")) m.put(k, Map.of("used", used(k), "limit", limit(k)));
@@ -72,8 +76,12 @@ public final class RadarApi {
         s.post("/api/radar/prospects/:id/send", true, this::send);
         s.post("/api/radar/prospects/:id/optout", true, this::optout);
         s.delete("/api/radar/prospects/:id", true, this::remove);
+        s.post("/api/radar/prospects/:id/practice", true, this::practice);
+        s.get("/api/radar/sales", true, this::sales);
         s.get("/p/sim-foto/:file", false, this::simPhoto);
         s.get("/p/:slug", false, this::prototype);
+        s.get("/pagar/:token", false, this::payPage);
+        s.post("/api/webhooks/asaas", false, this::asaasHook);
         s.get("/p/:slug/foto/:i", false, this::photo);
     }
 
@@ -94,7 +102,12 @@ public final class RadarApi {
         String n = String.format(Locale.ROOT, "%,d", cents / 100).replace(',', '.');
         return "R$ " + n + "," + String.format("%02d", cents % 100);
     }
-    private Map<String, Object> priceView(PriceItem x) { return Map.of("name", x.name, "description", x.description == null ? "" : x.description, "cents", x.cents, "price", money(x.cents)); }
+    private Map<String, Object> priceView(PriceItem x) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("name", x.name); m.put("description", x.description == null ? "" : x.description); m.put("cents", x.cents); m.put("price", money(x.cents));
+        m.put("todayCents", x.todayCents); m.put("todayPrice", x.todayCents > 0 ? money(x.todayCents) : null);
+        return m;
+    }
 
     private Map<String, Object> agentView(Agent a) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -147,10 +160,14 @@ public final class RadarApi {
             Map<String, Object> prov = new LinkedHashMap<>();
             prov.put("search", places.name()); prov.put("simulated", places.simulated()); prov.put("whatsapp", app.wa.name());
             prov.put("ai", app.ai.name().startsWith("Claude") ? "claude" : app.ai.name().startsWith("Groq") ? "groq" : "regras");
-            if (!places.simulated()) prov.put("googleUsage", usageView());
+            if (google()) prov.put("googleUsage", usageView());
             m.put("provider", prov);
             Map<String, Object> cfv = new LinkedHashMap<>();
             cfv.put("agentId", cf.agentId); cfv.put("agency", cf.agency); cfv.put("sender", cf.sender); cfv.put("prices", cf.prices.stream().map(this::priceView).toList());
+            cfv.put("maxDiscountPct", cf.maxDiscountPct); cfv.put("discountCashOnly", cf.discountCashOnly); cfv.put("installments", cf.installments); cfv.put("deliveryDays", cf.deliveryDays);
+            cfv.put("bonuses", cf.bonuses); cfv.put("offerValidDays", cf.offerValidDays); cfv.put("paymentMethods", cf.paymentMethods);
+            cfv.put("pixKey", cf.pixKey); cfv.put("pixName", cf.pixName); cfv.put("pixCity", cf.pixCity); cfv.put("onlyRadar", cf.onlyRadar);
+            cfv.put("charging", Map.of("asaas", asaas.on(), "sandbox", asaas.on() && asaas.sandbox(), "pix", asaas.on() || Payments.normalizeKey(cf.pixKey) != null, "boleto", asaas.on()));
             cfv.put("pitch", cf.pitch); cfv.put("priceInFirstMessage", cf.priceInFirstMessage); cfv.put("dailyLimit", cf.dailyLimit); cfv.put("startHour", cf.startHour); cfv.put("endHour", cf.endHour); cfv.put("days", cf.days);
             m.put("config", cfv);
             List<Agent> mine = db.s().agents.values().stream().filter(a -> a.owner.equals(d)).toList();
@@ -196,6 +213,12 @@ public final class RadarApi {
     }
 
     @SuppressWarnings("unchecked")
+    private static Integer intIn(Map<String, Object> b, String k, int min, int max, String msg) {
+        if (b.get(k) == null) return null;
+        if (!(b.get(k) instanceof Number n) || n.doubleValue() != Math.floor(n.doubleValue()) || n.intValue() < min || n.intValue() > max) throw bad(msg);
+        return n.intValue();
+    }
+
     private void config(Ctx c) {
         guard(c);
         Map<String, Object> b = c.obj();
@@ -213,6 +236,11 @@ public final class RadarApi {
                 x.description = txt(m.get("description"), "a descrição do pacote", 200);
                 x.cents = cents(m.get("cents") != null ? ((Number) m.get("cents")).doubleValue() / 100 : m.get("price"));
                 if (x.cents <= 0 || x.cents > 100_000_000) throw bad("Preço fora do esperado em " + x.name + ".");
+                Object td = m.get("todayCents") != null ? (Object) (((Number) m.get("todayCents")).doubleValue() / 100) : m.get("todayPrice");
+                if (td != null && !(td instanceof String ts && ts.isBlank()) && !(td instanceof Number tn && tn.doubleValue() == 0)) {
+                    x.todayCents = cents(td);
+                    if (x.todayCents <= 0 || x.todayCents >= x.cents) throw bad("O preço para fechar hoje de " + x.name + " precisa ser menor que o preço normal.");
+                }
                 prices.add(x);
             }
         }
@@ -221,7 +249,23 @@ public final class RadarApi {
         if (sh != null && (sh < 0 || sh > 23) || eh != null && (eh < 1 || eh > 24)) throw bad("Horário comercial inválido.");
         List<Integer> days = null;
         if (b.get("days") instanceof List<?> l) { days = new ArrayList<>(); for (Object o : l) { if (!(o instanceof Number n) || n.intValue() < 0 || n.intValue() > 6) throw bad("Dias inválidos."); if (!days.contains(n.intValue())) days.add(n.intValue()); } if (days.isEmpty()) throw bad("Escolha pelo menos um dia."); }
-        final List<PriceItem> fp = prices; final List<Integer> fd = days;
+        Integer disc = intIn(b, "maxDiscountPct", 0, 50, "Desconto máximo entre 0% e 50%."), inst = intIn(b, "installments", 1, 12, "Parcelas entre 1 e 12."),
+            deliv = intIn(b, "deliveryDays", 0, 120, "Prazo de entrega entre 0 e 120 dias."), valid = intIn(b, "offerValidDays", 1, 30, "Validade das ofertas entre 1 e 30 dias.");
+        List<String> bonuses = null;
+        if (b.get("bonuses") instanceof List<?> l) {
+            if (l.size() > 6) throw bad("No máximo 6 bônus.");
+            bonuses = new ArrayList<>();
+            for (Object o : l) { String x = txt(o, "o bônus", 80); if (x != null && !x.isBlank() && !bonuses.contains(x)) bonuses.add(x); }
+        }
+        List<String> pays = null;
+        if (b.get("paymentMethods") instanceof List<?> l) {
+            pays = new ArrayList<>();
+            for (Object o : l) { String x = txt(o, "a forma de pagamento", 30); if (x != null && !x.isBlank() && !pays.contains(x)) pays.add(x); }
+            if (pays.isEmpty() || pays.size() > 6) throw bad("Escolha de 1 a 6 formas de pagamento.");
+        }
+        String pixKey = b.containsKey("pixKey") ? txt(b.get("pixKey"), "a chave Pix", 80) : null, pixName = txt(b.get("pixName"), "o nome do recebedor", 25), pixCity = txt(b.get("pixCity"), "a cidade do recebedor", 15);
+        if (pixKey != null && !pixKey.isBlank() && Payments.normalizeKey(pixKey) == null) throw bad("Chave Pix inválida: use CPF, CNPJ, e-mail, celular com DDD ou a chave aleatória.");
+        final List<PriceItem> fp = prices; final List<Integer> fd = days; final List<String> fb = bonuses; final List<String> fpay = pays;
         db.tx(() -> {
             RadarState st = state(c.user.document);
             RadarConfig cf = st.config;
@@ -239,6 +283,17 @@ public final class RadarApi {
             if (s0 >= e0) throw bad("O início do horário precisa ser antes do fim.");
             cf.startHour = s0; cf.endHour = e0;
             if (fd != null) cf.days = fd;
+            if (disc != null) cf.maxDiscountPct = disc;
+            if (inst != null) cf.installments = inst;
+            if (deliv != null) cf.deliveryDays = deliv;
+            if (valid != null) cf.offerValidDays = valid;
+            if (fb != null) cf.bonuses = fb;
+            if (fpay != null) cf.paymentMethods = fpay;
+            if (b.containsKey("pixKey")) cf.pixKey = pixKey == null || pixKey.isBlank() ? null : pixKey.strip();
+            if (pixName != null) cf.pixName = pixName.strip();
+            if (pixCity != null) cf.pixCity = pixCity.strip();
+            if (b.get("onlyRadar") instanceof Boolean or) cf.onlyRadar = or;
+            if (b.get("discountCashOnly") instanceof Boolean dc) cf.discountCashOnly = dc;
         });
         overview(c);
     }
@@ -260,7 +315,7 @@ public final class RadarApi {
         if (nicho == null || nicho.length() < 2) throw bad("Informe o nicho (ex.: barbearia, dentista, pizzaria).");
         String d = c.user.document;
         if (app.limiter.limited("radar-search:" + d, 20, 3_600_000)) throw new ApiException(429, "Muitas buscas nesta hora. Tente de novo mais tarde.");
-        if (!places.simulated() && limit("text") > 0 && db.read(() -> used("text")) >= limit("text"))
+        if (google() && limit("text") > 0 && db.read(() -> used("text")) >= limit("text"))
             throw new ApiException(429, "A cota gratuita do Google deste mês acabou (" + limit("text") + " páginas de busca). O Radar volta a buscar no dia 1º, sem nenhuma cobrança.");
         RadarSearch rs = db.tx(() -> {
             RadarState st = state(d);
@@ -323,13 +378,27 @@ public final class RadarApi {
                 }
                 rs.status = "done"; rs.doneAt = System.currentTimeMillis();
             });
+        } catch (Osm.NotFound e) {
+            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
         } catch (Places.OverBudget e) {
             db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = "A cota gratuita do Google deste mês acabou. O Radar volta a buscar no dia 1º, sem nenhuma cobrança."; });
         } catch (Exception e) {
             System.err.println("[radar] busca falhou: " + e);
             String msg = String.valueOf(e.getMessage());
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = msg.contains("403") || msg.contains("401") ? "O Google recusou a chave (confira GOOGLE_PLACES_API_KEY e se a Places API (New) está ativada)." : "Não consegui buscar agora. Tente de novo em instantes."; });
+            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = google() && (msg.contains("403") || msg.contains("401")) ? "O Google recusou a chave (confira GOOGLE_PLACES_API_KEY e se a Places API (New) está ativada)." : "Não consegui buscar agora. Tente de novo em instantes."; });
         }
+    }
+
+    private Map<String, Object> dealView(Deal d) {
+        if (d == null || (d.offers == 0 && d.acceptedAt == 0)) return null;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("text", Negotiation.describe(d, app.zone)); m.put("item", d.item); m.put("cents", d.cents); m.put("fullCents", d.fullCents); m.put("discountPct", d.discountPct);
+        m.put("installments", d.installments); m.put("bonus", d.bonus); m.put("validUntil", d.validUntil); m.put("offers", d.offers);
+        m.put("acceptedAt", d.acceptedAt == 0 ? null : d.acceptedAt); m.put("buyer", d.buyer); m.put("email", d.email);
+        m.put("payMethod", d.payMethod); m.put("payLink", d.payLink); m.put("payCode", d.payCode); m.put("payLine", d.payLine); m.put("payCents", d.payCents);
+        m.put("payAt", d.payAt == 0 ? null : d.payAt); m.put("paidAt", d.paidAt == 0 ? null : d.paidAt);
+        m.put("receiptAt", d.receiptAt == 0 ? null : d.receiptAt); m.put("receiptKind", d.receiptKind);
+        return m;
     }
 
     // ------------------------------------------------------------------ detalhe e edição
@@ -340,6 +409,7 @@ public final class RadarApi {
         m.put("services", p.services); m.put("instagram", p.instagram); m.put("facebook", p.facebook); m.put("email", p.email); m.put("color", p.color);
         m.put("message", p.message); m.put("notes", p.notes); m.put("researchedAt", p.researchedAt); m.put("agentId", p.agentId); m.put("convId", p.convId);
         m.put("prototypeUrl", p.researchedAt > 0 ? link(p) : null);
+        m.put("deal", dealView(p.deal));
         List<Map<String, Object>> ph = new ArrayList<>();
         List<Photo> ord = Prototype.ordered(p);
         for (int i = 0; i < ord.size(); i++) {
@@ -371,6 +441,11 @@ public final class RadarApi {
         String message = txt(b.get("message"), "a mensagem", 1500), notes = txt(b.get("notes"), "as anotações", 2000), status = txt(b.get("status"), "a situação", 20);
         String headline = txt(b.get("headline"), "o título", 90), sub = txt(b.get("subheadline"), "o subtítulo", 220), about = txt(b.get("about"), "o texto sobre a empresa", 900);
         String wa = b.containsKey("whatsapp") ? txt(b.get("whatsapp"), "o WhatsApp", 20) : null;
+        if (Boolean.TRUE.equals(b.get("paid"))) {
+            Prospect pp = db.read(() -> own(c));
+            if (pp.deal == null || pp.deal.acceptedAt == 0) throw conflict("Esta empresa ainda não fechou.");
+            paid(pp, "marcado por você");
+        }
         if (status != null && !USER_STATUS.contains(status)) throw bad("Situação inválida.");
         List<Service> services = null;
         if (b.get("services") != null) {
@@ -463,7 +538,7 @@ public final class RadarApi {
             String status = db.read(() -> p.siteStatus);
             SiteCheck.Found f = "fora_do_ar".equals(status) ? new SiteCheck.Found() : SiteCheck.research(website, fetcher);
             List<Photo> google = db.read(() -> p.photos.stream().filter(x -> "google".equals(x.src)).toList());
-            if (!places.simulated() && p.placeId != null && System.currentTimeMillis() - db.read(() -> p.photosAt) > 50 * 60_000L) {
+            if (google() && p.placeId != null && System.currentTimeMillis() - db.read(() -> p.photosAt) > 50 * 60_000L) {
                 try { google = places.photos(p.placeId); } catch (Exception e) { System.err.println("[radar] fotos: " + e.getMessage()); }   // sem cota: segue com as que já tinha
             }
             List<Photo> photos = new ArrayList<>();
@@ -505,6 +580,7 @@ public final class RadarApi {
                 p.summary = fan != null ? fsum + "\nArgumento: " + fan : fsum;
                 p.color = f.color; p.logo = f.logo; p.instagram = f.instagram != null ? f.instagram : SiteCheck.social(p.website == null ? "" : p.website) && p.website.contains("instagram") ? p.website : null;
                 p.facebook = f.facebook; p.email = f.email;
+                if (p.whatsapp == null && f.whatsapp != null) p.whatsapp = f.whatsapp;      // achou o WhatsApp no site (o mapa nem sempre tem telefone)
                 p.message = msg; p.researchedAt = System.currentTimeMillis(); p.status = "pronto"; p.error = null; p.updatedAt = System.currentTimeMillis();
             });
         } catch (Exception e) {
@@ -699,6 +775,167 @@ public final class RadarApi {
     // ------------------------------------------------------------------ conversa de venda (respostas que chegam no WhatsApp)
     public record Sales(Prospect p, RadarConfig cfg, String system) {}
 
+    final Payments.Asaas asaas;
+
+    /** Dá para cobrar sem a equipe? (Asaas ligado ou chave Pix válida) */
+    boolean canCharge(RadarConfig cf) { return asaas.on() || Payments.normalizeKey(cf.pixKey) != null; }
+
+    /**
+     * create_payment: gera a cobrança do valor FECHADO (nunca um valor vindo da IA).
+     * Pix: pelo Asaas, se ligado; senão, Pix copia e cola na sua chave. Boleto: só pelo Asaas.
+     * practice = treino: nada é criado no Asaas.
+     */
+    String charge(Prospect p, Deal d, RadarConfig cf, Map<String, Object> in, boolean practice) {
+        String method = in.get("method") instanceof String m ? InsightsApi.fold(m).strip() : "";
+        if (!method.equals("pix") && !method.equals("boleto")) return "Recusado: forma de pagamento deve ser pix ou boleto.";
+        if (cf.paymentMethods.stream().noneMatch(x -> InsightsApi.fold(x).equals(method))) return "Recusado: não aceitamos " + method + ". Aceitamos: " + Negotiation.payments(cf) + ".";
+        if (d.acceptedAt == 0) return "Recusado: a venda ainda não foi fechada. Use close_deal quando a empresa aceitar.";
+        if (d.payAt > 0 && method.equals(d.payMethod) && d.paidAt == 0 && d.payCents == d.cents) return "Cobrança já gerada. Reenvie: " + payText(d);
+        if (in.get("buyer_name") instanceof String n && n.strip().length() >= 2) d.buyer = n.strip().length() > 80 ? n.strip().substring(0, 80) : n.strip();
+        if (in.get("cpf_cnpj") instanceof String doc) { String dg = doc.replaceAll("\\D", ""); if (Validators.isCPF(dg) || Validators.isCNPJ(dg)) d.buyerDoc = dg; else return "Recusado: CPF/CNPJ inválido. Peça de novo à empresa."; }
+        if (in.get("email") instanceof String e && e.strip().matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+")) d.email = e.strip();
+        String desc = d.item + " — " + (cf.agency == null || cf.agency.isBlank() ? "Nexo" : cf.agency);
+        boolean viaAsaas = asaas.on();
+        if (method.equals("boleto") && !viaAsaas) return "Recusado: o boleto ainda não está configurado. Diga que a equipe envia o boleto em instantes e use request_human.";
+        if (viaAsaas) {
+            if (d.buyer == null || d.buyerDoc == null) return "Falta: " + (d.buyer == null ? "o nome" + (d.buyerDoc == null ? " e " : "") : "") + (d.buyerDoc == null ? "o CPF ou CNPJ" : "") + " de quem paga (o " + method + " sai no nome dele). Peça à empresa e chame create_payment de novo.";
+            if (practice) { d.payMethod = method; d.payCents = d.cents; d.payAt = System.currentTimeMillis(); d.payLink = base() + "/pagar/treino"; d.payCode = method.equals("pix") ? "(no WhatsApp de verdade, aqui vem o Pix copia e cola do Asaas)" : null; d.payLine = method.equals("boleto") ? "(no WhatsApp de verdade, aqui vem a linha digitável)" : null; return "Cobrança gerada (treino, nada foi criado no Asaas). " + payText(d); }
+            try {
+                String cus = asaas.customer(d.buyer, d.buyerDoc, d.email, "radar:" + p.id);
+                Payments.Charge ch = asaas.create(cus, method, d.cents, desc, "radar:" + p.id);
+                d.payMethod = method; d.payCents = d.cents; d.payAt = System.currentTimeMillis(); d.payId = ch.id(); d.payLink = ch.link(); d.payCode = ch.code(); d.payLine = ch.line(); d.payToken = null;
+                return "Cobrança gerada. " + payText(d);
+            } catch (Exception e) {
+                System.err.println("[radar] cobrança: " + e.getMessage());
+                return "Recusado: não consegui gerar a cobrança agora (" + e.getMessage() + "). Diga que a equipe envia em instantes e use request_human.";
+            }
+        }
+        if (Payments.normalizeKey(cf.pixKey) == null) return "Recusado: o Pix ainda não está configurado. Diga que a equipe envia os dados de pagamento e use request_human.";
+        String txid = "NEXO" + Security.shortId().replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ROOT);
+        d.payMethod = "pix"; d.payCents = d.cents; d.payAt = System.currentTimeMillis(); d.payId = txid;
+        d.payCode = Payments.pixCode(cf.pixKey, cf.pixName == null || cf.pixName.isBlank() ? cf.agency : cf.pixName, cf.pixCity, d.cents, txid);
+        d.payToken = practice ? null : Security.token().substring(0, 22);
+        d.payLink = practice ? null : base() + "/pagar/" + d.payToken;
+        return "Cobrança gerada" + (practice ? " (treino)" : "") + ". " + payText(d);
+    }
+
+    /** O texto que a IA repassa: valor, link e código, sem nada inventado. */
+    String payText(Deal d) {
+        StringBuilder b = new StringBuilder();
+        if ("boleto".equals(d.payMethod)) {
+            b.append("Boleto de ").append(money(d.payCents)).append(" (").append(d.item).append("), vence em 3 dias.");
+            if (d.payLink != null) b.append(" Link do boleto: ").append(d.payLink);
+            if (d.payLine != null) b.append(" Linha digitável: ").append(d.payLine);
+        } else {
+            b.append("Pix de ").append(money(d.payCents)).append(" (").append(d.item).append(").");
+            if (d.payLink != null) b.append(" Link para pagar: ").append(d.payLink);
+            if (d.payCode != null) b.append(" Pix copia e cola: ").append(d.payCode);
+        }
+        b.append(asaas.on() ? " Envie isso à empresa exatamente assim, numa mensagem curta, e diga que você avisa por aqui quando o pagamento for confirmado."
+            : " Envie isso à empresa exatamente assim, numa mensagem curta, e peça para mandar o comprovante aqui na conversa (foto ou PDF) depois de pagar. Nunca diga que o pagamento foi confirmado: quem confirma é a equipe.");
+        return b.toString();
+    }
+
+    /** Pagamento confirmado (webhook do Asaas ou você marcou): avisa você e agradece à empresa pelo WhatsApp. */
+    void paid(Prospect p, String how) {
+        boolean[] first = {false};
+        db.tx(() -> {
+            if (p.deal == null) p.deal = new Deal();
+            if (p.deal.paidAt == 0) { p.deal.paidAt = System.currentTimeMillis(); first[0] = true; }
+            if (p.deal.acceptedAt == 0) p.deal.acceptedAt = p.deal.paidAt;
+            p.status = "fechou"; p.updatedAt = System.currentTimeMillis();
+        });
+        if (!first[0]) return;
+        app.notifier.notify(p.owner, "radar", "Pagamento recebido", p.name + " pagou " + money(p.deal.payCents > 0 ? p.deal.payCents : p.deal.cents) + " (" + how + ").", p.id, true);
+        try {
+            Agent a = db.read(() -> p.agentId == null ? null : db.s().agents.get(p.agentId));
+            if (a == null || p.whatsapp == null) return;
+            String msg = "Pagamento de " + money(p.deal.payCents) + " confirmado! Obrigado, " + p.name + ". A equipe já começa e te chama por aqui para os próximos passos.";
+            app.wa.send(a, p.whatsapp, msg);
+            db.tx(() -> { Conversation c = p.convId == null ? null : db.s().conversations.get(p.convId); if (c != null) { c.msgs.add(new Msg(System.currentTimeMillis(), "a", msg)); c.updatedAt = System.currentTimeMillis(); } });
+        } catch (Exception e) { System.err.println("[radar] aviso de pagamento: " + e.getMessage()); }
+    }
+
+    /** Webhook do Asaas: PAYMENT_RECEIVED / PAYMENT_CONFIRMED com externalReference radar:<id>. */
+    @SuppressWarnings("unchecked")
+    private void asaasHook(Ctx c) {
+        String want = app.cfg.asaasWebhookToken(), got = c.ex.getRequestHeaders().getFirst("asaas-access-token");
+        if (want.isEmpty() || got == null || !java.security.MessageDigest.isEqual(want.getBytes(java.nio.charset.StandardCharsets.UTF_8), got.getBytes(java.nio.charset.StandardCharsets.UTF_8))) throw new ApiException(401, "Token inválido.");
+        Map<String, Object> b = c.obj();
+        String ev = String.valueOf(b.get("event"));
+        if ((ev.equals("PAYMENT_RECEIVED") || ev.equals("PAYMENT_CONFIRMED")) && b.get("payment") instanceof Map<?, ?> pay && pay.get("externalReference") instanceof String ref && ref.startsWith("radar:")) {
+            Prospect p = db.read(() -> db.s().prospects.get(ref.substring(6)));
+            if (p != null && p.deal != null && String.valueOf(pay.get("id")).equals(p.deal.payId)) paid(p, "asaas");
+        }
+        c.json(200, Map.of("ok", true));
+    }
+
+    /** Página pública do Pix copia e cola (só para cobranças na sua chave; as do Asaas usam a página do Asaas). */
+    private void payPage(Ctx c) {
+        if (app.limiter.limited("pagar:" + c.ip, 200, 600_000)) throw new ApiException(429, "Muitas visitas. Tente de novo em instantes.");
+        String tk = c.params.get("token");
+        Prospect p = tk == null || !tk.matches("[\\w-]{10,40}") ? null : db.read(() -> db.s().prospects.values().stream().filter(x -> x.deal != null && tk.equals(x.deal.payToken)).findFirst().orElse(null));
+        if (p == null) throw notFound("Cobrança não encontrada.");
+        RadarConfig cf = db.read(() -> state(p.owner).config);
+        Deal d = p.deal;
+        String nonce = Security.token().substring(0, 22);
+        String who = Prototype.esc(cf.pixName == null || cf.pixName.isBlank() ? cf.agency : cf.pixName), code = Prototype.esc(d.payCode);
+        String html = "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"robots\" content=\"noindex\"><title>Pagamento via Pix</title>"
+            + "<style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:#f3f5f8;color:#0b0f19;display:grid;place-items:center;min-height:100vh;padding:20px}"
+            + ".c{background:#fff;border-radius:20px;box-shadow:0 20px 60px rgba(15,23,42,.12);padding:28px;max-width:420px;width:100%;text-align:center}h1{font-size:20px;margin:0 0 4px}.v{font-size:40px;font-weight:800;margin:14px 0 4px;letter-spacing:-.02em}"
+            + ".m{color:#5b6475;font-size:14px}#qr{display:grid;place-items:center;margin:22px auto;min-height:40px}#qr img,#qr canvas{border-radius:8px}textarea{width:100%;height:96px;border:1px solid #e3e6ee;border-radius:12px;padding:10px;font:12px ui-monospace,monospace;resize:none;color:#334}"
+            + "button{margin-top:12px;width:100%;border:0;border-radius:14px;padding:15px;font-size:16px;font-weight:700;background:#25d366;color:#fff;cursor:pointer}.ok{color:#15803d;font-weight:700}.f{margin-top:16px;font-size:12px;color:#8a93a3}</style></head><body><main class=\"c\">"
+            + (d.paidAt > 0 ? "<h1>Pagamento confirmado</h1><p class=\"ok\">Obrigado!</p>" :
+               "<h1>Pagamento via Pix</h1><p class=\"m\">" + Prototype.esc(d.item) + " · para " + who + "</p><div class=\"v\">" + money(d.payCents) + "</div>"
+               + "<div id=\"qr\"></div><p class=\"m\">No celular: copie o código e cole no app do banco, em Pix &gt; Pix copia e cola.</p>"
+               + "<textarea id=\"code\" readonly>" + code + "</textarea><button id=\"copy\" type=\"button\">Copiar código Pix</button>"
+               + "<p class=\"f\">Confira o nome do recebedor no app do banco antes de confirmar.</p>")
+            + "</main>"
+            + (d.paidAt > 0 ? "" : "<script nonce=\"" + nonce + "\" src=\"https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js\"></script>"
+               + "<script nonce=\"" + nonce + "\">var t=document.getElementById('code').value;try{new QRCode(document.getElementById('qr'),{text:t,width:220,height:220,correctLevel:QRCode.CorrectLevel.M})}catch(e){}"
+               + "document.getElementById('copy').onclick=function(){var b=this;function ok(){b.textContent='Código copiado!'}if(navigator.clipboard){navigator.clipboard.writeText(t).then(ok,function(){document.getElementById('code').select();document.execCommand('copy');ok()})}else{document.getElementById('code').select();document.execCommand('copy');ok()}};</script>")
+            + "</body></html>";
+        c.raw(200, "text/html; charset=utf-8", html.getBytes(java.nio.charset.StandardCharsets.UTF_8), Map.of(
+            "Content-Security-Policy", "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'nonce-" + nonce + "' https://cdnjs.cloudflare.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "Cache-Control", "no-store", "X-Robots-Tag", "noindex, nofollow", "Referrer-Policy", "no-referrer"));
+    }
+
+    private Prospect salesProspect(Agent a, String number) {
+        return db.read(() -> db.s().prospects.values().stream().filter(x -> x.owner.equals(a.owner) && a.id.equals(x.agentId) && number.equals(x.whatsapp) && SENT.contains(x.status)).findFirst().orElse(null));
+    }
+
+    /** Empresa do Radar com cobrança enviada e ainda não paga? (a próxima foto/PDF é o comprovante) */
+    public boolean awaitingReceipt(Agent a, String number) {
+        Prospect p = salesProspect(a, number);
+        return p != null && db.read(() -> p.deal != null && p.deal.payAt > 0 && p.deal.paidAt == 0);
+    }
+
+    /** Recebe o comprovante: registra na conversa, avisa você e agradece. Quem confirma o pagamento é você. */
+    public String receipt(Agent a, String number, String kind, String caption) {
+        Prospect p = salesProspect(a, number);
+        String reply = "Recebi o comprovante, obrigado! Vou conferir aqui e já te confirmo.";
+        long now = System.currentTimeMillis();
+        db.tx(() -> {
+            p.deal.receiptAt = now; p.deal.receiptKind = "image".equals(kind) ? "foto" : "document".equals(kind) ? "PDF" : kind; p.updatedAt = now;
+            Conversation c = p.convId == null ? null : db.s().conversations.get(p.convId);
+            if (c != null) {
+                c.msgs.add(new Msg(now, "c", "📎 Comprovante (" + p.deal.receiptKind + ")" + (caption == null || caption.isBlank() ? "" : ": " + caption.strip())));
+                c.msgs.add(new Msg(now, "a", reply)); c.updatedAt = now;
+            }
+        });
+        app.notifier.notify(p.owner, "radar", "Comprovante recebido", p.name + " mandou o comprovante do Pix de " + money(p.deal.payCents) + " (" + p.deal.receiptKind + ", no seu WhatsApp). Confira na sua conta e toque em Confirmar pagamento.", p.id, true);
+        return reply;
+    }
+
+    /** O agente é o de vendas do Radar, está no modo "só empresas do Radar" e este número não foi contatado por ele? */
+    public boolean silent(Agent a, String number) {
+        return db.read(() -> {
+            RadarState st = db.s().radar.get(a.owner);
+            if (st == null || !a.id.equals(st.config.agentId) || !st.config.onlyRadar) return false;
+            return db.s().prospects.values().stream().noneMatch(x -> x.owner.equals(a.owner) && a.id.equals(x.agentId) && number.equals(x.whatsapp) && SENT.contains(x.status));
+        });
+    }
+
     /** Esta conversa é com uma empresa contatada pelo Radar? (mesmo dono, mesmo agente, mesmo número) */
     public Sales salesFor(Agent a, String number) {
         return db.read(() -> {
@@ -712,18 +949,25 @@ public final class RadarApi {
     private String salesSystem(Agent a, Prospect p, RadarConfig cf) {
         String agency = cf.agency == null || cf.agency.isBlank() ? "a nossa agência" : cf.agency;
         StringBuilder b = new StringBuilder();
-        b.append("Você é ").append(a.name).append(", assistente comercial (virtual) da ").append(agency).append(", que cria sites. Você está no WhatsApp com a empresa ").append(p.name)
+        b.append("Você é ").append(a.name).append(", assistente comercial (virtual) da ").append(agency).append(", que cria sites profissionais e automações de atendimento no WhatsApp. Você está no WhatsApp com a empresa ").append(p.name)
          .append(", que recebeu da gente uma prévia gratuita de site: ").append(link(p)).append("\n\n");
+        if (p.message != null && !p.message.isBlank()) b.append("Primeira mensagem que enviamos: \"").append(p.message.replace("\n", " ")).append("\"\n");
         b.append("O que sabemos da empresa: ").append(p.summary == null ? "" : p.summary).append("\n");
         if (!p.siteIssues.isEmpty()) b.append("Problemas do site atual: ").append(String.join("; ", p.siteIssues)).append("\n");
-        b.append("\nNossa tabela de preços (os ÚNICOS valores que você pode citar):\n");
+        b.append("\nNossa tabela de preços (os ÚNICOS valores que você pode citar sem make_offer; as parcelas já estão calculadas):\n");
         if (cf.prices.isEmpty()) b.append("- (sem tabela cadastrada: não cite valores; diga que a equipe envia a proposta)\n");
-        for (PriceItem x : cf.prices) b.append("- ").append(x.name).append(": ").append(money(x.cents)).append(x.description == null || x.description.isBlank() ? "" : " — " + x.description).append("\n");
+        else b.append(Negotiation.sheet(cf));
+        if (!cf.prices.isEmpty()) b.append("\nPolítica de negociação:\n").append(Negotiation.policy(cf));
+        if (canCharge(cf)) b.append("Cobrança: depois de close_deal, você mesmo gera com create_payment: ").append(asaas.on() ? "Pix ou boleto (o Asaas pede nome e CPF/CNPJ de quem paga)" : "Pix (link e copia e cola na hora)" + (cf.paymentMethods.stream().anyMatch(x -> InsightsApi.fold(x).equals("boleto")) ? "; boleto ainda não: se a empresa escolher boleto, a equipe envia (request_human)" : "")).append(".\n");
+        else b.append("Cobrança: ainda não configurada. Depois de close_deal, diga que a equipe envia o pagamento em instantes e use request_human.\n");
         if (cf.pitch != null && !cf.pitch.isBlank()) b.append("\nCondições e informações da agência:\n").append(cf.pitch).append("\n");
+        b.append("\nSituação desta negociação: ").append(Negotiation.state(p.deal, app.zone)).append("\n");
+        b.append("Hoje é ").append(java.time.LocalDate.now(app.zone).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))).append(".\n\n");
+        b.append(Negotiation.PLAYBOOK);
         b.append("\nRegras:\n- Português do Brasil, mensagens curtas de WhatsApp, sem markdown, no máximo 1 emoji.\n")
-         .append("- Objetivo: entender o que a empresa precisa, responder dúvidas e levar para o fechamento ou para uma conversa com a equipe.\n")
-         .append("- Nunca invente preço, prazo, desconto, garantia ou condição: use só a tabela e as condições acima. Se não souber, diga que a equipe confirma.\n")
-         .append("- Quando a empresa quiser fechar, pedir proposta formal, desconto, ou falar com uma pessoa, use request_human.\n")
+         .append("- Objetivo: fazer a empresa perceber que precisa do site ou da automação (com perguntas e com os números dela) e levar ao fechamento hoje.\n")
+         .append("- Nunca invente preço, prazo, desconto, garantia ou condição: use só a tabela, a política e as condições acima. Se não souber, diga que a equipe confirma.\n")
+         .append("- Quando a empresa aceitar, use close_deal. Use request_human se ela pedir para falar com uma pessoa, ficar irritada ou pedir algo fora da política.\n")
          .append("- Registre o interesse com save_lead (frio, morno ou quente) quando ficar claro.\n")
          .append("- Se perguntarem, diga com simpatia que você é um assistente virtual da ").append(agency).append(" e que a equipe acompanha a conversa.\n")
          .append("- Se a empresa disser que não tem interesse ou pedir para parar, agradeça e encerre sem insistir.\n")
@@ -752,15 +996,227 @@ public final class RadarApi {
         }
         if (first) app.notifier.notify(p.owner, "radar", "Empresa respondeu", p.name + " respondeu a mensagem do Radar: \"" + (text.length() > 100 ? text.substring(0, 100) + "…" : text) + "\"", p.id, true);
         if (!(app.ai instanceof Ai.Claude) && !(app.ai instanceof Ai.Compat)) {
-            tools.run("request_human", Map.of("reason", "Resposta de empresa do Radar"));
+            // sem modelo de IA: negocia o básico por regras, cobra (Pix/boleto) e passa o resto para você
+            Deal work = db.read(() -> p.deal == null ? new Deal() : Json.read(Json.write(p.deal), Deal.class));
+            RadarConfig cf = s.cfg();
+            long prevPay = work.payAt;
+            java.util.function.Function<Map<String, Object>, String> charger = canCharge(cf) ? in -> charge(p, work, cf, in, false) : null;
+            Negotiation.RuleReply rr = Negotiation.rules(work, cf, p, text, app.zone, charger);       // fora da transação: a cobrança pode chamar o Asaas
+            db.tx(() -> { p.deal = work; if (work.offers > 0 && !p.status.equals("fechou")) p.status = "negociando"; p.updatedAt = System.currentTimeMillis(); });
+            if (rr.closed()) {
+                db.tx(() -> { p.status = "fechou"; p.updatedAt = System.currentTimeMillis(); });
+                app.notifier.notify(p.owner, "radar", "Venda fechada pelo Radar", p.name + " aceitou: " + Negotiation.describe(work, app.zone) + (charger != null ? ". A IA está enviando a cobrança." : ". Envie o contrato e o pagamento pela conversa."), p.id, true);
+            }
+            if (work.payAt > 0 && work.payAt != prevPay)
+                app.notifier.notify(p.owner, "radar", "Cobrança enviada", p.name + ": " + ("boleto".equals(work.payMethod) ? "boleto" : "Pix") + " de " + money(work.payCents) + ".", p.id, false);
+            if (rr.handoff()) tools.run("request_human", Map.of("reason", rr.closed() ? "Venda fechada pelo Radar" : "Resposta de empresa do Radar"));
+            if (rr.text() != null) return rr.text();
             String who = s.cfg().sender == null || s.cfg().sender.isBlank() ? "alguém da equipe" : s.cfg().sender;
             return "Obrigado pelo retorno! Vou chamar " + who + " para continuar com você por aqui.";
         }
         return null;
     }
 
+    private static final Pattern PAID_SAY = Pattern.compile("paguei|j[aá] (fiz|mandei|transferi|paguei)|comprovante|pix feito|pagamento feito", Pattern.CASE_INSENSITIVE);
+
     /** Ferramentas da conversa de venda. */
-    public static Set<String> salesTools() { return Set.of("request_human", "save_lead", "check_availability", "schedule_meeting", "reschedule_appointment", "cancel_appointment"); }
+    public static Set<String> salesTools() { return Set.of("request_human", "save_lead", "check_availability", "schedule_meeting", "reschedule_appointment", "cancel_appointment", "make_offer", "close_deal", "create_payment"); }
+
+    /** make_offer e close_deal sobre a negociação guardada na empresa. */
+    public Tools.Deals deals(Sales s, String convId) {
+        Prospect p = s.p(); RadarConfig cf = s.cfg();
+        return new Tools.Deals() {
+            public String offer(Map<String, Object> in) {
+                return db.tx(() -> {
+                    if (p.deal == null) p.deal = new Deal();
+                    String r = Negotiation.offer(p.deal, cf, in, app.zone);
+                    if (r.startsWith("Oferta") && SENT.contains(p.status) && !p.status.equals("fechou")) p.status = "negociando";
+                    p.updatedAt = System.currentTimeMillis();
+                    return r;
+                });
+            }
+            public String close(Map<String, Object> in) {
+                boolean[] first = new boolean[1];
+                String r = db.tx(() -> {
+                    if (p.deal == null) p.deal = new Deal();
+                    first[0] = p.deal.acceptedAt == 0;
+                    String x = Negotiation.close(p.deal, cf, in, app.zone);
+                    if (x.startsWith("Fechamento")) { p.status = "fechou"; p.updatedAt = System.currentTimeMillis(); }
+                    return x;
+                });
+                if (r.startsWith("Fechamento")) {
+                    boolean auto = canCharge(cf);
+                    if (first[0]) app.notifier.notify(p.owner, "radar", "Venda fechada pelo Radar", p.name + " aceitou: " + Negotiation.describe(p.deal, app.zone) + (auto ? ". A IA está gerando a cobrança." : ". Envie o pagamento pela conversa."), p.id, true);
+                    if (!auto) db.tx(() -> { Conversation c = db.s().conversations.get(convId); if (c != null && !c.channel.equals("teste")) { c.handoff = true; c.awaitingHuman = true; } });
+                }
+                return r;
+            }
+            public String pay(Map<String, Object> in) {
+                Deal copy = db.read(() -> p.deal == null ? null : Json.read(Json.write(p.deal), Deal.class));
+                if (copy == null) return "Recusado: a venda ainda não foi fechada. Use close_deal quando a empresa aceitar.";
+                String r = charge(p, copy, cf, in, false);      // fora da transação: pode chamar o Asaas
+                db.tx(() -> { p.deal = copy; p.updatedAt = System.currentTimeMillis(); });
+                if (r.startsWith("Cobrança gerada.")) app.notifier.notify(p.owner, "radar", "Cobrança enviada", p.name + ": " + ("boleto".equals(copy.payMethod) ? "boleto" : "Pix") + " de " + money(copy.payCents) + ".", p.id, false);
+                return r;
+            }
+        };
+    }
+
+    // ------------------------------------------------------------------ vendas: negócios fechados e valores
+    /** Situação do dinheiro de uma venda fechada. */
+    static String payState(Deal d) {
+        if (d.paidAt > 0) return "pago";
+        if (d.receiptAt > 0) return "conferir";          // comprovante chegou: você confere e confirma
+        if (d.payAt > 0) return "aguardando";            // Pix enviado, sem comprovante
+        return "sem_cobranca";
+    }
+
+    /** GET /api/radar/sales?month=AAAA-MM[&format=csv]: vendas fechadas no mês (pela data do fechamento), totais e os últimos 6 meses. */
+    private void sales(Ctx c) {
+        guard(c);
+        java.time.YearMonth ym;
+        try { ym = c.query.get("month") == null || c.query.get("month").isBlank() ? java.time.YearMonth.now(app.zone) : java.time.YearMonth.parse(c.query.get("month")); }
+        catch (Exception e) { throw bad("Mês inválido. Use AAAA-MM."); }
+        String d = c.user.document;
+        java.time.YearMonth fym = ym;
+        Map<String, Object> out = db.read(() -> {
+            List<Prospect> all = db.s().prospects.values().stream().filter(p -> p.owner.equals(d) && p.deal != null && p.deal.acceptedAt > 0).toList();
+            java.util.function.Function<Prospect, java.time.YearMonth> monthOf = p -> java.time.YearMonth.from(java.time.Instant.ofEpochMilli(p.deal.acceptedAt).atZone(app.zone));
+            List<Map<String, Object>> items = new ArrayList<>();
+            Map<String, long[]> tot = new LinkedHashMap<>();
+            for (String k : List.of("fechado", "pago", "conferir", "aguardando", "sem_cobranca")) tot.put(k, new long[2]);
+            for (Prospect p : all) {
+                if (!monthOf.apply(p).equals(fym)) continue;
+                Deal x = p.deal;
+                String st = payState(x);
+                long v = x.payCents > 0 ? x.payCents : x.cents;
+                tot.get("fechado")[0]++; tot.get("fechado")[1] += v;
+                tot.get(st)[0]++; tot.get(st)[1] += v;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("id", p.id); m.put("name", p.name); m.put("item", x.item); m.put("cents", v); m.put("fullCents", x.fullCents);
+                m.put("state", st); m.put("acceptedAt", x.acceptedAt); m.put("payAt", x.payAt == 0 ? null : x.payAt); m.put("receiptAt", x.receiptAt == 0 ? null : x.receiptAt);
+                m.put("paidAt", x.paidAt == 0 ? null : x.paidAt); m.put("whatsapp", p.whatsapp); m.put("buyer", x.buyer); m.put("cidade", p.cidade); m.put("bairro", p.bairro);
+                items.add(m);
+            }
+            items.sort((a, b) -> Long.compare((Long) b.get("acceptedAt"), (Long) a.get("acceptedAt")));
+            Map<String, Object> totals = new LinkedHashMap<>();
+            tot.forEach((k, v) -> totals.put(k, Map.of("n", v[0], "cents", v[1])));
+            List<Map<String, Object>> months = new ArrayList<>();
+            for (int i = 5; i >= 0; i--) {
+                java.time.YearMonth m = fym.minusMonths(i);
+                long closed = 0, paid = 0; int n = 0;
+                for (Prospect p : all) if (monthOf.apply(p).equals(m)) { long v = p.deal.payCents > 0 ? p.deal.payCents : p.deal.cents; closed += v; n++; if (p.deal.paidAt > 0) paid += v; }
+                months.add(Map.of("month", m.toString(), "n", n, "closedCents", closed, "paidCents", paid));
+            }
+            // funil do mês: primeiros contatos enviados no mês e o que aconteceu com eles
+            long sent = 0, replied = 0, negotiating = 0, won = 0;
+            for (Prospect p : db.s().prospects.values()) {
+                if (!p.owner.equals(d) || p.sentAt == 0 || !java.time.YearMonth.from(java.time.Instant.ofEpochMilli(p.sentAt).atZone(app.zone)).equals(fym)) continue;
+                sent++;
+                if (p.repliedAt > 0) replied++;
+                if (p.deal != null && (p.deal.offers > 0 || p.deal.acceptedAt > 0) || p.status.equals("negociando")) negotiating++;
+                if (p.deal != null && p.deal.acceptedAt > 0) won++;
+            }
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("month", fym.toString()); r.put("totals", totals); r.put("items", items); r.put("months", months);
+            r.put("funnel", Map.of("sent", sent, "replied", replied, "negotiating", negotiating, "won", won));
+            return r;
+        });
+        if ("csv".equals(c.query.get("format"))) {
+            StringBuilder b = new StringBuilder("\uFEFFempresa;servico;valor;situacao;fechado_em;pix_enviado_em;comprovante_em;pago_em;whatsapp\n");
+            java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+            java.util.function.Function<Object, String> dt = o -> o == null ? "" : java.time.Instant.ofEpochMilli((Long) o).atZone(app.zone).format(f);
+            Map<String, String> lbl = Map.of("pago", "Pago", "conferir", "Comprovante a conferir", "aguardando", "Aguardando comprovante", "sem_cobranca", "Sem cobrança");
+            for (Object o : (List<?>) out.get("items")) {
+                Map<?, ?> m = (Map<?, ?>) o;
+                b.append(csv(m.get("name"))).append(';').append(csv(m.get("item"))).append(';').append(String.format(Locale.ROOT, "%d,%02d", (Long) m.get("cents") / 100, (Long) m.get("cents") % 100)).append(';')
+                 .append(lbl.get(m.get("state"))).append(';').append(dt.apply(m.get("acceptedAt"))).append(';').append(dt.apply(m.get("payAt"))).append(';').append(dt.apply(m.get("receiptAt"))).append(';')
+                 .append(dt.apply(m.get("paidAt"))).append(';').append(csv(m.get("whatsapp"))).append('\n');
+            }
+            c.raw(200, "text/csv; charset=utf-8", b.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), Map.of("Content-Disposition", "attachment; filename=\"vendas-" + fym + ".csv\""));
+            return;
+        }
+        c.json(200, out);
+    }
+
+    private static String csv(Object o) {
+        String s = o == null ? "" : String.valueOf(o);
+        if (s.matches("^[=+\\-@].*")) s = "'" + s;                       // evita fórmula ao abrir no Excel
+        return s.contains(";") || s.contains("\"") || s.contains("\n") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
+    }
+
+    // ------------------------------------------------------------------ treino: você faz o papel da empresa e vê como a IA negocia
+    private static final class Practice { final Deal deal = new Deal(); final List<String[]> history = new ArrayList<>(); }
+    private final Map<String, Practice> practices = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private void practice(Ctx c) {
+        guard(c);
+        Map<String, Object> b = c.obj();
+        Prospect real = db.read(() -> own(c));
+        String key = c.user.document + "|" + real.id;
+        if (Boolean.TRUE.equals(b.get("reset"))) { practices.remove(key); c.json(200, Map.of("reply", "", "notes", List.of(), "deal", Map.of())); return; }
+        if (Boolean.TRUE.equals(b.get("receipt"))) {
+            Practice pr = practices.get(key);
+            boolean open = pr != null && pr.deal.payAt > 0 && pr.deal.paidAt == 0;
+            if (open) { pr.deal.receiptAt = System.currentTimeMillis(); pr.deal.receiptKind = "foto"; }
+            c.json(200, Map.of("reply", open ? "Recebi o comprovante, obrigado! Vou conferir aqui e já te confirmo." : "(No treino ainda não há Pix enviado: feche a venda primeiro.)",
+                "notes", open ? List.of("Comprovante: você recebe o aviso para conferir e confirmar o pagamento") : List.of(), "deal", open ? dealView(pr.deal) : Map.of()));
+            return;
+        }
+        String text = txt(b.get("text"), "a mensagem", 1000);
+        if (text == null || text.isBlank()) throw bad("Escreva a mensagem da empresa.");
+        if (app.limiter.limited("radar-practice:" + c.user.document, 120, 3_600_000)) throw new ApiException(429, "Muitas mensagens de treino nesta hora. Tente mais tarde.");
+        RadarConfig cf = db.tx(() -> Json.read(Json.write(state(c.user.document).config), RadarConfig.class));
+        Prospect p = db.read(() -> Json.read(Json.write(real), Prospect.class));
+        if (practices.size() > 500) practices.clear();
+        Practice st = practices.computeIfAbsent(key, k -> new Practice());
+        Agent a = db.read(() -> {
+            Agent x = cf.agentId == null ? null : db.s().agents.get(cf.agentId);
+            if (x == null) x = db.s().agents.values().stream().filter(y -> y.owner.equals(c.user.document)).findFirst().orElse(null);
+            return x;
+        });
+        if (a == null) { a = new Agent(); a.id = "pratica"; a.owner = c.user.document; a.name = cf.sender == null || cf.sender.isBlank() ? "Assistente" : cf.sender; a.area = "vendas"; }
+        String reply; boolean handoff = false;
+        Tools tools = new Tools(app, a, "pratica-" + real.id);
+        tools.sandbox = true;
+        synchronized (st) {
+            p.deal = st.deal;
+            st.history.add(new String[]{"user", text});
+            if (OPT_OUT.matcher(text.strip()).find()) {
+                reply = "Tudo certo, não vou mais enviar mensagens. Obrigado pelo retorno e sucesso para a " + p.name + "!  (No WhatsApp, o número entraria na lista de não contatar.)";
+            } else if (!(app.ai instanceof Ai.Claude) && !(app.ai instanceof Ai.Compat)) {
+                Negotiation.RuleReply rr = Negotiation.rules(st.deal, cf, p, text, app.zone, canCharge(cf) ? in -> charge(p, st.deal, cf, in, true) : null);
+                handoff = rr.handoff();
+                reply = rr.text() != null ? rr.text() : "Obrigado pelo retorno! Vou chamar " + (cf.sender == null || cf.sender.isBlank() ? "alguém da equipe" : cf.sender) + " para continuar com você por aqui.";
+                if (rr.closed()) tools.notes.add(List.of("Fechamento", Negotiation.describe(st.deal, app.zone)));
+            } else {
+                if (app.budget.exceeded(c.user.document)) throw new ApiException(429, "A IA chegou ao limite do mês. O treino volta no próximo mês (ou sem IA, pelas regras).");
+                tools.only = new HashSet<>(salesTools());
+                tools.only.removeAll(List.of("check_availability", "schedule_meeting", "reschedule_appointment", "cancel_appointment"));
+                tools.deals = new Tools.Deals() {
+                    public String offer(Map<String, Object> in) { return Negotiation.offer(st.deal, cf, in, app.zone); }
+                    public String close(Map<String, Object> in) { return Negotiation.close(st.deal, cf, in, app.zone); }
+                    public String pay(Map<String, Object> in) { return charge(p, st.deal, cf, in, true); }
+                };
+                String sys = salesSystem(a, p, cf);
+                List<String[]> h = new ArrayList<>();
+                for (String[] m : st.history) { if (!h.isEmpty() && h.get(h.size() - 1)[0].equals(m[0])) h.get(h.size() - 1)[1] += "\n" + m[1]; else h.add(new String[]{m[0], m[1]}); }
+                try {
+                    reply = app.gate.run(c.user.document, () -> app.ai.reply(sys, h, tools, null));
+                    app.budget.countReply(c.user.document);
+                } catch (AiGate.Busy e) { st.history.remove(st.history.size() - 1); throw new ApiException(503, "A IA está ocupada. Tente de novo em instantes."); }
+                catch (Exception e) { st.history.remove(st.history.size() - 1); System.err.println("[radar] treino: " + e); throw new ApiException(502, "A IA não respondeu agora. Tente de novo."); }
+                handoff = tools.notes.stream().anyMatch(n -> n.get(0).equals("Chamou atendente"));
+            }
+            st.history.add(new String[]{"assistant", reply == null ? "" : reply});
+            if (st.history.size() > 40) st.history.subList(0, st.history.size() - 40).clear();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("reply", reply); out.put("handoff", handoff);
+        out.put("notes", tools.notes.stream().map(n -> n.get(0) + ": " + n.get(1)).toList());
+        out.put("deal", dealView(st.deal));
+        c.json(200, out);
+    }
 
     // ------------------------------------------------------------------ páginas públicas: protótipo e fotos
     private Prospect bySlug(String slug) {
@@ -796,7 +1252,7 @@ public final class RadarApi {
             if (hit != null && Long.parseLong(hit[1]) > System.currentTimeMillis()) target = hit[0];
             else {
                 Photo use = ph;
-                if (!places.simulated() && System.currentTimeMillis() - db.read(() -> p.photosAt) > 50 * 60_000L && p.placeId != null) {
+                if (google() && System.currentTimeMillis() - db.read(() -> p.photosAt) > 50 * 60_000L && p.placeId != null) {
                     // os nomes das fotos do Google expiram: pega nomes novos e procura a mesma posição
                     List<Photo> fresh = places.photos(p.placeId);
                     int gi = (int) ord.subList(0, i).stream().filter(x -> "google".equals(x.src)).count();

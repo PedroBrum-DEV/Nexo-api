@@ -2514,7 +2514,27 @@
          },
          "prices": {
           "type": "array",
-          "description": "[{ name, description, price }]"
+          "description": "[{ name, description, price, todayPrice }] (todayPrice = preço para fechar hoje)"
+         },
+         "paymentMethods": {
+          "type": "array",
+          "description": "formas de pagamento aceitas, ex.: [\"Pix\", \"Boleto\"]"
+         },
+         "pixKey": {
+          "type": "string",
+          "description": "sua chave Pix (Pix copia e cola sem intermediário)"
+         },
+         "pixName": {
+          "type": "string",
+          "description": "nome do recebedor, até 25"
+         },
+         "pixCity": {
+          "type": "string",
+          "description": "cidade do recebedor, até 15"
+         },
+         "onlyRadar": {
+          "type": "boolean",
+          "description": "o agente de vendas só responde empresas contatadas pelo Radar (padrão: true)"
          },
          "pitch": {
           "type": "string",
@@ -2536,6 +2556,30 @@
          "days": {
           "type": "array",
           "description": "0=dom … 6=sáb"
+         },
+         "maxDiscountPct": {
+          "type": "integer",
+          "description": "desconto máximo 0–50 (a IA nunca revela)"
+         },
+         "discountCashOnly": {
+          "type": "boolean",
+          "description": "desconto só à vista"
+         },
+         "installments": {
+          "type": "integer",
+          "description": "parcelas sem juros 1–12"
+         },
+         "deliveryDays": {
+          "type": "integer",
+          "description": "prazo em dias úteis, 0 = não informar"
+         },
+         "offerValidDays": {
+          "type": "integer",
+          "description": "validade das ofertas 1–30"
+         },
+         "bonuses": {
+          "type": "array",
+          "description": "até 6 bônus que a IA pode oferecer"
          }
         }
        }
@@ -2853,6 +2897,107 @@
     ]
    }
   },
+  "/api/radar/prospects/{id}/practice": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Treino da negociação: você escreve como a empresa e a IA de vendas responde com a sua tabela e política (nada vai para o WhatsApp). {\"reset\": true} recomeça; {\"receipt\": true} simula o comprovante",
+    "responses": {
+     "200": {
+      "description": "resposta, anotações e oferta do treino"
+     },
+     "429": {
+      "description": "limite de treinos ou da IA"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "mensagem da empresa"
+         },
+         "reset": {
+          "type": "boolean",
+          "description": "true recomeça o treino"
+         },
+         "receipt": {
+          "type": "boolean",
+          "description": "true simula o envio do comprovante"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/sales": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Vendas do mês: negócios fechados, valores (fechado, recebido, comprovante a conferir, aguardando), últimos 6 meses e funil. format=csv baixa a planilha",
+    "responses": {
+     "200": {
+      "description": "vendas"
+     },
+     "400": {
+      "description": "mês inválido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "month",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM (padrão: mês atual)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "format",
+      "in": "query",
+      "required": false,
+      "description": "csv para planilha",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
   "/p/{slug}": {
    "get": {
     "tags": [
@@ -2877,6 +3022,70 @@
       }
      }
     ]
+   }
+  },
+  "/pagar/{token}": {
+   "get": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Página pública do Pix copia e cola gerado pela IA de vendas (valor fechado, QR Code)",
+    "responses": {
+     "200": {
+      "description": "HTML"
+     },
+     "404": {
+      "description": "não encontrada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "token",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
+   }
+  },
+  "/api/webhooks/asaas": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Webhook do Asaas: PAYMENT_RECEIVED/CONFIRMED marca a venda como paga e avisa a empresa. Header asaas-access-token = ASAAS_WEBHOOK_TOKEN",
+    "responses": {
+     "200": {
+      "description": "recebido"
+     },
+     "401": {
+      "description": "token inválido"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "event": {
+          "type": "string"
+         },
+         "payment": {
+          "type": "object",
+          "description": "{ id, externalReference }"
+         }
+        },
+        "required": [
+         "event",
+         "payment"
+        ]
+       }
+      }
+     }
+    }
    }
   },
   "/p/{slug}/foto/{i}": {

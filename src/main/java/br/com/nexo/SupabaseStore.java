@@ -43,7 +43,7 @@ public final class SupabaseStore {
         t("wa_seen", "id", "id,at", "at.asc,id.asc"),
         opt("radar", "owner", "owner,config,searches,opt_outs,sent_log", "owner.asc"),
         opt("radar_usage", "key", "key,n", "key.asc"),
-        opt("prospects", "id", "id,owner,search_id,place_id,name,nicho,cidade,bairro,address,phone,whatsapp,website,maps_url,primary_type,hours,rating,reviews,in_bairro,site_status,site_score,site_issues,photos,photos_at,summary,headline,subheadline,about,logo,color,instagram,facebook,email,services,highlights,researched_at,slug,message,status,agent_id,conv_id,notes,error,created_at,updated_at,sent_at,replied_at", "id.asc"));
+        opt("prospects", "id", "id,owner,search_id,place_id,name,nicho,cidade,bairro,address,phone,whatsapp,website,maps_url,primary_type,hours,rating,reviews,in_bairro,site_status,site_score,site_issues,photos,photos_at,summary,headline,subheadline,about,logo,color,instagram,facebook,email,services,highlights,researched_at,slug,message,status,agent_id,conv_id,notes,error,created_at,updated_at,sent_at,replied_at,deal", "id.asc"));
     /** Tabelas opcionais que não existem no projeto (falta rodar a migração). */
     final Set<String> missing = Collections.synchronizedSet(new HashSet<>());
     static final List<String> MSG_COLS = List.of("conv_id", "at", "who", "text", "note");

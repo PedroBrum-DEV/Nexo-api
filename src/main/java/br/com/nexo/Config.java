@@ -87,13 +87,25 @@ public final class Config {
 
     public boolean logRequests() { return !"false".equalsIgnoreCase(str("LOG_REQUESTS", "true")); }
 
+    /** false = painel particular: só a primeira conta (ou as de RADAR_ACCOUNTS) pode se cadastrar. */
+    public boolean signupOpen() { return !"false".equalsIgnoreCase(str("SIGNUP_OPEN", "true")); }
     public int registerPerHour() { return num("REGISTER_PER_HOUR", 20); }
 
     public String waProvider() { return str("WA_PROVIDER", "simulated"); }
     public String evolutionUrl() { return str("EVOLUTION_URL", ""); }
     public String evolutionKey() { return str("EVOLUTION_KEY", ""); }
-    /** Radar: google (com GOOGLE_PLACES_API_KEY) ou simulated; vazio = google se houver a chave, senão simulado. */
+    /**
+     * Radar: openstreetmap (grátis, sem chave e sem cartão), google (com GOOGLE_PLACES_API_KEY) ou simulated.
+     * Vazio = google se houver a chave, senão simulado.
+     */
     public String radarProvider() { return str("RADAR_PROVIDER", "").toLowerCase(); }
+    /** OpenStreetMap: servidores Overpass (separados por vírgula; tenta o próximo se um estiver ocupado) e Nominatim (acha o bairro no mapa). */
+    public List<String> osmOverpass() { List<String> l = list("OSM_OVERPASS_URL"); return l.isEmpty() ? List.of("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter") : l; }
+    public String osmNominatim() { return str("OSM_NOMINATIM_URL", "https://nominatim.openstreetmap.org"); }
+    /** Asaas (boleto e Pix com confirmação automática). Chave $aact_hmlg_… usa o sandbox. */
+    public String asaasKey() { return str("ASAAS_API_KEY", ""); }
+    public String asaasBase() { return str("ASAAS_BASE_URL", ""); }
+    public String asaasWebhookToken() { return str("ASAAS_WEBHOOK_TOKEN", ""); }
     public String googlePlacesKey() { return str("GOOGLE_PLACES_API_KEY", ""); }
     public String googlePlacesBase() { return str("GOOGLE_PLACES_BASE_URL", "https://places.googleapis.com"); }
     /** CPF/CNPJ (só números) das contas que usam o Radar, separados por vírgula. Vazio = todas as contas. */

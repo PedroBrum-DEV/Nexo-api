@@ -77,6 +77,23 @@ public final class Prototype {
         return out.size() > 9 ? out.subList(0, 9) : out;
     }
 
+    /** "Ter a sáb · 09:00–19:00" quando os dias abertos têm o mesmo horário e são seguidos; senão null. */
+    static String hrsOpen(String hours) {
+        List<String[]> h = hours(hours);
+        if (h.size() != 7) return null;
+        int a = -1, z = -1; String val = null;
+        for (int i = 0; i < 7; i++) {
+            String v = h.get(i)[1];
+            if (v.equalsIgnoreCase("Fechado")) { if (a >= 0 && z < 0) z = i - 1; continue; }
+            if (z >= 0) return null;                       // aberto de novo depois de um dia fechado
+            if (a < 0) { a = i; val = v; } else if (!v.equals(val)) return null;
+        }
+        if (a < 0) return null;
+        if (z < 0) z = 6;
+        String[] ab = {"Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"};
+        return (a == z ? ab[a] : ab[a] + " a " + ab[z].toLowerCase(Locale.ROOT)) + " · " + val;
+    }
+
     private static String cap(String s) { s = s.strip(); return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1); }
     private static String icon(String paths, int size) { return "<svg width=\"" + size + "\" height=\"" + size + "\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">" + paths + "</svg>"; }
     private static final String P_STAR = "<path d='m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z'/>";
@@ -173,10 +190,17 @@ public final class Prototype {
 
         // carrossel: uma tela por foto (até 3), cada uma com um recado verdadeiro
         int nSlides = Math.max(1, Math.min(3, photos.size()));
-        StringBuilder hero = new StringBuilder("<section class=\"hero\" aria-roledescription=\"carrossel\" aria-label=\"Destaques\">");
+        StringBuilder hero = new StringBuilder("<section class=\"hero" + (photos.isEmpty() ? " noimg" : "") + "\" aria-roledescription=\"carrossel\" aria-label=\"Destaques\">");
         for (int i = 0; i < nSlides; i++) {
             hero.append("<div class=\"slide").append(i == 0 ? " on" : "").append("\" role=\"group\" aria-roledescription=\"slide\" aria-label=\"").append(i + 1).append(" de ").append(nSlides).append("\">");
             hero.append(photos.size() > i ? "<img class=\"bg\" src=\"" + esc(ph.apply(i)) + "\" alt=\"\"" + (i > 0 ? " loading=\"lazy\"" : "") + ">" : "<div class=\"grad\"></div>");
+            if (photos.isEmpty()) {
+                // sem fotos (empresa achada no mapa, sem site): arte animada com o ícone do nicho no lugar da foto
+                String open = hrsOpen(p.hours);
+                hero.append("<div class=\"art\" aria-hidden=\"true\"><span class=\"ring\"></span><span class=\"ring r2\"></span><span class=\"ring r3\"></span><span class=\"ico\">").append(icon(f.icon(), 120)).append("</span>");
+                hero.append("<span class=\"chip c1\">").append(icon(p.whatsapp != null ? P_CHAT : P_PIN, 20)).append(p.whatsapp != null ? "Resposta pelo WhatsApp" : esc(p.bairro != null ? p.bairro : p.cidade == null ? "Perto de você" : p.cidade)).append("</span>");
+                hero.append("<span class=\"chip c2\">").append(icon(P_CLOCK, 20)).append(open != null ? esc(open) : esc(f.cta()) + " online").append("</span></div>");
+            }
             hero.append("<div class=\"w\">");
             String kick = cap(p.nicho == null ? "" : p.nicho) + (place != null && p.bairro != null && p.inBairro ? " · " + p.bairro : "");
             if (i == 0) {
@@ -212,7 +236,8 @@ public final class Prototype {
         if (rated) tr.add(new String[]{P_STAR, "Nota " + fmt1(p.rating) + " no Google", p.reviews + " avaliações de clientes"});
         if (place != null) tr.add(new String[]{P_PIN, "No " + (p.bairro != null && p.inBairro ? p.bairro : p.cidade), p.address != null ? p.address.replaceAll(" - .*$", "") : place});
         if (p.whatsapp != null) tr.add(new String[]{P_CHAT, "Atendimento pelo WhatsApp", "Fale direto com a gente"});
-        if (!hrs.isEmpty()) tr.add(new String[]{P_CLOCK, "Horário de atendimento", hrs.get(0)[0] + ": " + hrs.get(0)[1]});
+        String[] firstOpen = hrs.stream().filter(x -> !x[1].equalsIgnoreCase("Fechado")).findFirst().orElse(null);
+        if (firstOpen != null) tr.add(new String[]{P_CLOCK, "Horário de atendimento", hrsOpen(p.hours) != null ? hrsOpen(p.hours) : firstOpen[0] + ": " + firstOpen[1]});
         for (String st : f.steps()) { if (tr.size() >= 4) break; tr.add(new String[]{P_CHECK, st, f.lead()}); }
         StringBuilder t = new StringBuilder("<div class=\"trust\"><div class=\"w st\">");
         for (String[] x : tr.subList(0, Math.min(4, tr.size()))) t.append("<div class=\"ti rv\">").append(icon(x[0], 30)).append("<div><b>").append(esc(x[1])).append("</b><small>").append(esc(x[2])).append("</small></div></div>");

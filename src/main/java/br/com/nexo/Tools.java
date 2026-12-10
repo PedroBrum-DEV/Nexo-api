@@ -21,6 +21,9 @@ public final class Tools {
     public boolean sandbox;
     /** Só estas ferramentas (conversa de venda do Radar); null = as da área do agente. */
     public Set<String> only;
+    /** Negociação do Radar (make_offer / close_deal); com ela, as ferramentas são exatamente as de {@link #only}. */
+    public interface Deals { String offer(Map<String, Object> in); String close(Map<String, Object> in); String pay(Map<String, Object> in); }
+    public Deals deals;
 
     public Tools(App app, Agent agent, String convId) { this.app = app; this.agent = agent; this.convId = convId; }
 
@@ -30,6 +33,13 @@ public final class Tools {
     // ------------------------------------------------------------ definições para a IA
     public List<Map<String, Object>> defs() {
         List<Map<String, Object>> out = new ArrayList<>();
+        if (deals != null && only != null) {
+            for (String t : new TreeSet<>(only)) {
+                Map<String, Object> d = t.equals("make_offer") ? Negotiation.offerDef() : t.equals("close_deal") ? Negotiation.closeDef() : t.equals("create_payment") ? Negotiation.payDef() : def(t);
+                if (d != null) out.add(d);
+            }
+            return out;
+        }
         for (String t : app.areas.list(agent.area, "tools")) {
             Map<String, Object> d = def(t);
             if (d != null) out.add(d);
@@ -80,6 +90,12 @@ public final class Tools {
     public String run(String name, Map<String, Object> in) {
         try {
             boolean allowed = name.equals("request_human") || app.areas.list(agent.area, "tools").contains(name) || (meetingsOn() && MEET_TOOLS.contains(name));
+            if (deals != null && only != null && only.contains(name)) {
+                if (name.equals("make_offer")) { String r = deals.offer(in); note("Oferta", cut(r.replaceFirst("^Oferta registrada\\. Diga à empresa exatamente estes valores: ", ""), 90), null); return r; }
+                if (name.equals("close_deal")) { String r = deals.close(in); note("Fechamento", cut(r, 90), null); return r; }
+                if (name.equals("create_payment")) { String r = deals.pay(in); note("Cobrança", cut(r.replaceFirst("^Cobrança gerada\\. ", ""), 120), null); return r; }
+                allowed = true;
+            }
             if (only != null && !only.contains(name)) allowed = false;
             if (!allowed) return "Ferramenta indisponível para este agente.";
             return switch (name) {

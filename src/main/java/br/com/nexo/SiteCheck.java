@@ -26,12 +26,13 @@ public final class SiteCheck {
 
     /** O que a pesquisa achou no site (tudo tirado do próprio site; nada inventado). */
     public static final class Found {
-        public String title, description, logo, color, instagram, facebook, email;
+        public String title, description, logo, color, instagram, facebook, email, whatsapp;   // whatsapp = 55 + DDD + celular
         public final List<String> images = new ArrayList<>();
         public final List<String[]> prices = new ArrayList<>();   // {serviço, preço como aparece}
         public final StringBuilder text = new StringBuilder();
     }
 
+    private static final Pattern WA_LINK = Pattern.compile("(?:wa\\.me/|whatsapp\\.com/send/?\\?(?:[^\"']*&)?phone=|tel:)\\+?([\\d ()-]{10,20})", Pattern.CASE_INSENSITIVE);
     private static final Set<String> SOCIAL = Set.of("instagram.com", "facebook.com", "fb.com", "linktr.ee", "wa.me", "api.whatsapp.com", "whatsapp.com", "tiktok.com", "youtube.com", "bio.site", "linkme.bio", "beacons.ai", "taplink.cc", "goo.gl", "g.page", "business.site");
     private static final Pattern PARKED = Pattern.compile("dom[ií]nio (est[aá] )?(à|a) venda|this domain (is|may be) for sale|buy this domain|site em constru[cç][aã]o|em manuten[cç][aã]o|under construction|coming soon|p[aá]gina padr[aã]o|default (web )?page|index of /|it works!|parked (free|domain)|hostgator|locaweb.com.br/hospedagem|account suspended|conta suspensa", Pattern.CASE_INSENSITIVE);
 
@@ -166,6 +167,14 @@ public final class SiteCheck {
             String u = h.group(1);
             if (out.instagram == null && u.contains("instagram.com/") && !u.contains("/p/")) out.instagram = u.split("\\?")[0];
             if (out.facebook == null && (u.contains("facebook.com/") || u.contains("fb.com/"))) out.facebook = u.split("\\?")[0];
+            if (out.whatsapp == null) {
+                Matcher w = WA_LINK.matcher(u);
+                if (w.find()) {
+                    String dg = w.group(1).replaceAll("\\D", "");
+                    if (!dg.startsWith("55")) dg = "55" + dg;
+                    if (dg.matches("55\\d{2}9\\d{8}")) out.whatsapp = dg;
+                }
+            }
         }
         String vis = visibleText(html);
         Matcher e = EMAIL.matcher(vis);

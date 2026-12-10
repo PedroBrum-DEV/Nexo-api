@@ -66,7 +66,7 @@ public final class Chat {
         if ("audio".equals(kind) || "image".equals(kind)) {
             if (c.str("base64") == null || c.str("mime") == null) throw bad("Envie base64 e mime da mídia.");
             media = new Media(kind, "sim-" + Security.shortId(), text, c.str("mime"), c.str("base64"));
-        } else if (text == null || text.isBlank()) throw bad("Envie from (telefone) e text.");
+        } else if ("document".equals(kind)) media = new Media(kind, "sim-" + Security.shortId(), text, c.str("mime") == null ? "application/pdf" : c.str("mime"), c.str("base64") == null ? "" : c.str("base64")); else if (text == null || text.isBlank()) throw bad("Envie from (telefone) e text.");
         if (from.length() < 8) throw bad("Envie from (telefone) e text.");
         List<String> parts = incoming(a, from, c.str("name"), text == null ? "" : text.strip(), media);
         c.json(200, Map.of("parts", parts == null ? List.of() : parts));
@@ -99,6 +99,11 @@ public final class Chat {
                     else if (m.get("extendedTextMessage") instanceof Map<?, ?> e && e.get("text") instanceof String t) text = t;
                     else if (m.get("audioMessage") instanceof Map<?, ?> au) media = new Media("audio", msgId, null, au.get("mimetype") instanceof String mt ? mt : "audio/ogg", inline);
                     else if (m.get("imageMessage") instanceof Map<?, ?> im) media = new Media("image", msgId, im.get("caption") instanceof String cp ? cp : null, im.get("mimetype") instanceof String mt ? mt : "image/jpeg", inline);
+                    else {
+                        Object doc = m.get("documentMessage");
+                        if (doc == null && m.get("documentWithCaptionMessage") instanceof Map<?, ?> w && w.get("message") instanceof Map<?, ?> wm) doc = wm.get("documentMessage");
+                        if (doc instanceof Map<?, ?> dm) media = new Media("document", msgId, dm.get("caption") instanceof String cp ? cp : dm.get("fileName") instanceof String fn ? fn : null, dm.get("mimetype") instanceof String mt ? mt : "application/pdf", inline);
+                    }
                 }
                 String from = jid.replaceAll("\\D.*$", "");
                 boolean fresh = db.tx(() -> { if (db.s().seen.contains(msgId)) return false; db.s().seen.add(msgId); if (db.s().seen.size() > 5000) db.s().seen.subList(0, 1000).clear(); return true; });
@@ -107,6 +112,7 @@ public final class Chat {
                 Agent cur = db.read(() -> db.s().agents.get(a.id));
                 if (cur == null) return;
                 if (media != null) { incoming(cur, from, name, "", media); return; }
+                if (app.radar.silent(cur, from)) return;         // agente do Radar: número que não foi contatado por ele
                 if (text == null || text.isBlank()) {            // figurinha, contato, localização…
                     if (cur.status.equals("active")) app.wa.send(cur, from, "Por enquanto só consigo ler texto, áudio e fotos. Pode escrever o que você precisa?");
                     return;
@@ -123,12 +129,20 @@ public final class Chat {
     private List<String> incoming(Agent a, String from, String name, String text, Media media) {
         Agent cur = db.read(() -> db.s().agents.get(a.id));
         if (cur == null || !cur.status.equals("active") || cur.ignoreNumbers.contains(from)) return null;
+        // agente de vendas do Radar: só conversa com empresas que ele mesmo contatou; o resto do WhatsApp fica intocado
+        if (app.radar.silent(cur, from)) { app.metrics.inc("nexo_radar_ignored_total"); return null; }
         if (app.limiter.limited("contact:" + a.id + ":" + from, app.cfg.contactBurst(), 600_000)) {
             app.metrics.inc("nexo_contact_throttled_total");
             if (!app.limiter.limited("contactnotice:" + a.id + ":" + from, 1, 600_000)) {
                 try { app.wa.send(cur, from, "Recebi muitas mensagens seguidas. Vou responder assim que possível, aguarde um instante."); } catch (Exception e) { /* sem aviso */ }
             }
             return List.of();
+        }
+        // empresa do Radar com Pix em aberto mandou foto ou PDF: é o comprovante (você confere e confirma)
+        if (media != null && app.radar.awaitingReceipt(cur, from)) {
+            String r = app.radar.receipt(cur, from, media.kind, media.caption);
+            try { app.wa.send(cur, from, r); } catch (Exception e) { System.err.println("[whatsapp] " + e.getMessage()); }
+            return List.of(r);
         }
         String[] image = null;
         if (media != null) {
@@ -208,7 +222,8 @@ public final class Chat {
             RadarApi.Sales sales = channel.equals("whatsapp") ? app.radar.salesFor(snap, contact) : null;
             if (sales != null) {
                 tools.only = new java.util.HashSet<>(RadarApi.salesTools());
-                tools.only.add("save_lead");
+                if (!tools.meetingsOn()) tools.only.removeAll(java.util.List.of("check_availability", "schedule_meeting", "reschedule_appointment", "cancel_appointment"));
+                tools.deals = app.radar.deals(sales, ids[0]);
                 reply = app.radar.onReply(sales, text, tools, ids[0]);
             }
             String low = text.strip().toLowerCase().replaceAll("[.!\\s]+$", "");

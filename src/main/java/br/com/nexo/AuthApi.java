@@ -114,6 +114,9 @@ public final class AuthApi {
         String hash = sec.hashPassword(pw);
         Map<String, Object> out = db.tx(() -> {
             if (db.s().users.containsKey(document)) throw conflict("Já existe uma conta com este " + (cpf ? "CPF" : "CNPJ") + ". Entre com a sua senha.");
+            // painel de uso particular (SIGNUP_OPEN=false): só a primeira conta, ou os documentos de RADAR_ACCOUNTS
+            if (!app.cfg.signupOpen() && !db.s().users.isEmpty() && !app.cfg.radarAccounts().contains(document))
+                throw new ApiException(403, "Este painel é de uso particular e não aceita novas contas. Entre com a sua conta.");
             if (byEmail(mail) != null) throw conflict("Já existe uma conta com este e-mail. Entre ou recupere a senha.");
             User u = new User();
             u.type = type; u.document = document; u.name = name.trim(); u.email = mail; u.birthDate = birth; u.hash = hash; u.createdAt = System.currentTimeMillis();

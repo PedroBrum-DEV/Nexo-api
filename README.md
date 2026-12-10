@@ -47,7 +47,10 @@ Aponte o front para ele: `EXPO_PUBLIC_API_URL=https://SUA-API` no repositório `
 | `EVOLUTION_URL` · `EVOLUTION_KEY` | vazio | Evolution API (quando `WA_PROVIDER=evolution`) |
 | `GOOGLE_PLACES_API_KEY` | vazio | **Radar**: busca de empresas no Google Places (Text Search, API nova). Ative a "Places API (New)" no Google Cloud. Sem a chave, o Radar roda **simulado** (empresas fictícias). |
 | `GOOGLE_FREE_TEXT` · `GOOGLE_FREE_PHOTOS` · `GOOGLE_FREE_DETAILS` | 900 · 900 · 4500 | Teto mensal de chamadas ao Google, **abaixo da cota gratuita** (1.000 · 1.000 · 5.000). Chegou no teto, o Radar para de chamar o Google até o dia 1º. `0` = sem teto (pode gerar cobrança). Veja "Google Places sem custo" abaixo |
-| `RADAR_PROVIDER` | vazio | `google` ou `simulated`; vazio = google se houver a chave |
+| `ASAAS_API_KEY` · `ASAAS_WEBHOOK_TOKEN` | vazio | Cobrança por boleto/Pix com baixa automática (Asaas). Chave `$aact_hmlg_…` = sandbox. `ASAAS_BASE_URL` só para testes |
+| `SIGNUP_OPEN` | true | `false` = painel particular: só a primeira conta (e as de `RADAR_ACCOUNTS`) pode se cadastrar |
+| `RADAR_PROVIDER` | vazio | `openstreetmap` (**grátis, sem chave e sem cartão**), `google` ou `simulated`; vazio = google se houver a chave, senão simulado |
+| `OSM_OVERPASS_URL` · `OSM_NOMINATIM_URL` | servidores públicos | Servidores do OpenStreetMap (Overpass separados por vírgula: se um estiver ocupado, tenta o próximo) |
 | `RADAR_ACCOUNTS` | vazio (todas) | CPF/CNPJ (só números, separados por vírgula) das contas que usam o Radar. **Defina em produção**: sem isso, todo cliente do Nexo vê o Radar |
 
 ## Rotas
@@ -129,13 +132,52 @@ Erros vêm como `{ "error": "mensagem em português" }`. Rotas com 🔒 pedem `A
 
 ## Radar (empresas para vender sites)
 
-1. **Busca** (`POST /api/radar/search`): cidade, bairro (opcional) e nicho. O Google Places devolve até 60 empresas; as fechadas, repetidas e as que pediram para sair ficam de fora.
+1. **Busca** (`POST /api/radar/search`): cidade, bairro (opcional) e nicho. O OpenStreetMap devolve até 80 empresas (o Google Places, até 60); as fechadas, repetidas e as que pediram para sair ficam de fora.
 2. **Análise do site**, para cada empresa: `sem_site`, `so_redes` (o Google leva para Instagram/Facebook), `fora_do_ar`, `ultrapassado` (sem HTTPS, sem versão para celular, © antigo, tabelas/Flash, jQuery 1.x, lento…) ou `ok`. A nota de 0 a 100 ordena a lista (piores primeiro).
 3. **IA de vendas** (`POST /api/radar/prospects/:id/prepare`): lê o site atual (página inicial + até 2 internas), junta as fotos reais (do site e do Google, com a autoria das fotos de clientes), os serviços e preços **escritos no site**, e monta o protótipo em `/p/:slug` (endereço secreto, não indexado). Preço, serviço ou número que a IA escrever e não estiver na fonte é descartado.
 4. **Você aprova** a mensagem e clica em enviar (`POST …/send`): sai pelo WhatsApp do agente de vendas escolhido, dentro do horário comercial e do limite diário, sempre com a opção de responder SAIR.
 5. **Resposta**: a conversa cai no agente de vendas com a **sua tabela de preços** (o único valor que a IA cita). Sem IA configurada, a conversa passa direto para a equipe. "SAIR", "não tenho interesse" e parecidos marcam a empresa como "não contatar" para sempre.
 
 Supabase: rode `db/supabase/002_radar.sql` no SQL Editor. Sem essa migração a API sobe assim mesmo e avisa no log; o Radar fica só na memória.
+
+### Negociação da IA de vendas
+
+**Tabela inicial** (muda na configuração do Radar): Site profissional e Automação de atendimento no WhatsApp, R$ 450 cada; fechando no dia, R$ 400. Pagamento: Pix ou boleto.
+
+**Persuasão**: a IA conduz a conversa para a empresa *perceber* que precisa do serviço, em vez de empurrar. Primeiro pergunta como os clientes chegam hoje e quem responde o WhatsApp. Depois ajuda a pessoa a enxergar o que escapa (quem procura no Google não a encontra, mensagens ficam sem resposta) e a dimensionar a perda com os números *dela*. Só então liga a dor à solução certa: a prévia do site como prova, e a própria conversa como prova da automação. O "fechando hoje" é o argumento de fechamento, usado quando a pessoa demonstra interesse e hesita ou pede desconto. Sem números inventados, sem escassez falsa; se a pessoa diz não com clareza, a IA respeita.
+
+Na configuração do Radar, a seção **Negociação** define até onde a IA pode ir: parcelas sem juros, desconto máximo (só à vista, se quiser), prazo de entrega, até 6 bônus e a validade das ofertas.
+
+- **Roteiro**: a IA descobre antes de oferecer, mostra valor com os problemas reais do site da empresa, responde às objeções comuns ("tá caro", "vou pensar", "já tenho Instagram", "um conhecido faz"…) e concede em degraus, sempre com contrapartida: parcelamento, depois um bônus, depois metade do desconto e, por último, o desconto máximo.
+- **O servidor confere cada oferta**: a IA nunca escreve um valor com desconto. Ela chama `make_offer`, o servidor recusa o que estiver fora da política, faz a conta e devolve o texto exato. A oferta fica guardada na empresa (`deal`), então a IA não piora o que já ofereceu e cita a validade real. A empresa nunca fica sabendo qual é o limite.
+- **Fechamento**: com `close_deal`, a empresa passa para "Fechou", você recebe o aviso "Venda fechada pelo Radar" e a conversa vem para você mandar contrato e pagamento. A IA pede o nome do responsável e o e-mail, e nunca pede cartão nem manda chave Pix.
+- **Sem chave de IA**: o mesmo roteiro roda por regras (preço com parcelas, as concessões em degraus, "vou pensar", Instagram, prazo, pagamento e "fechado"). O que ela não entende vai para você.
+- **Treino** (`POST /api/radar/prospects/:id/practice`): na página da empresa, você faz o papel do dono e vê como a IA negocia. Nada vai para o WhatsApp e as ofertas do treino não ficam na empresa.
+
+### Painel particular, vendas e reuniões
+
+O app é o seu painel: administrar a IA, acompanhar as reuniões e os negócios fechados com os valores.
+- **Início**: vendas do mês (fechado, recebido, comprovantes a conferir) e as próximas reuniões.
+- **Vendas** (`GET /api/radar/sales?month=AAAA-MM`): cada negócio fechado com o valor e a situação do dinheiro (pago, comprovante a conferir, aguardando comprovante), os últimos 6 meses, o funil do Radar e a planilha (`format=csv`).
+- **Só a sua conta**: com `SIGNUP_OPEN=false` (já no `render.yaml`), ninguém mais consegue criar conta no seu endereço público; só a primeira conta (a sua) e os documentos de `RADAR_ACCOUNTS`.
+
+### Cobrança (Pix e boleto) e "só empresas do Radar"
+
+- **Pix na sua chave** (padrão; configuração do Radar > Cobrança): quando a empresa fecha, a IA gera o *Pix copia e cola* (BR Code do Banco Central) com o **valor fechado** e manda o código e o link `/pagar/:token` (página com QR Code e botão de copiar), pedindo o **comprovante** na conversa. Sem intermediário e sem taxa.
+- **Comprovante**: a foto ou o PDF que a empresa mandar depois do Pix é registrado como comprovante (a IA agradece e diz que vai conferir, sem confirmar sozinha), e você recebe o aviso "Comprovante recebido". Você confere na sua conta e toca em **Confirmar pagamento**: a venda fica paga e a empresa recebe "Pagamento confirmado" no WhatsApp. Se a empresa disser que pagou sem mandar o comprovante, a IA pede. Se pedir boleto ou cartão, a IA explica que é só Pix.
+- **Boleto (e Pix com baixa automática) pelo Asaas**: `ASAAS_API_KEY` (chave `$aact_hmlg_…` usa o sandbox, sem cobrança de verdade). A IA pede nome e CPF/CNPJ de quem paga, cria o cliente e a cobrança no Asaas e manda o link do boleto e a linha digitável. No painel do Asaas, crie o webhook para `https://SUA-API/api/webhooks/asaas` com os eventos de pagamento recebido/confirmado e o mesmo token de `ASAAS_WEBHOOK_TOKEN` (32+ caracteres). Ao receber, a venda fica paga, você é avisado e a empresa recebe a confirmação no WhatsApp. O Asaas não tem mensalidade; cobra uma tarifa por cobrança **recebida** (veja a tabela atual no site deles).
+- O valor da cobrança sai sempre da negociação registrada no servidor, nunca de um número escrito pela IA. Sem Pix nem Asaas configurados, ao fechar a conversa passa para você cobrar.
+- **Só empresas do Radar** (`onlyRadar`, ligado por padrão): o agente de vendas só responde números que ele mesmo contatou pelo Radar. Qualquer outra pessoa que mandar mensagem para esse WhatsApp não recebe resposta nem vira conversa no app.
+
+### OpenStreetMap: grátis, sem cadastro e sem cartão
+
+Com `RADAR_PROVIDER=openstreetmap`, o Radar acha o bairro no **Nominatim** e lista as empresas do nicho na área com o **Overpass** (os dois são públicos e não pedem chave). O nicho vira as etiquetas do mapa (barbearia → `shop=hairdresser`, dentista → `amenity=dentist`…) e também é procurado no nome da empresa, com e sem acento.
+
+O que muda em relação ao Google:
+- **Cobertura**: o mapa é feito por voluntários. Capitais e bairros centrais têm bastante coisa; bairros pequenos e cidades do interior, menos.
+- **Telefone**: muitas empresas estão no mapa sem telefone. Ao preparar, a IA procura o WhatsApp no site da empresa (links `wa.me`); se não achar, informe o número na página da empresa.
+- **Sem nota e sem fotos**: o protótipo usa as fotos do site da empresa; sem nenhuma, a capa ganha uma arte animada com o ícone do nicho.
+- **Regras de uso**: o servidor se identifica, faz no máximo 1 consulta por segundo ao Nominatim e guarda os bairros já achados. Use com moderação (dezenas de buscas por dia, não milhares).
 
 ### Google Places sem custo
 

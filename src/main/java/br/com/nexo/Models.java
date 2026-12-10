@@ -140,17 +140,47 @@ public final class Models {
 
     // ------------------------------------------------------------------ Radar: empresas para vender sites
     /** Um pacote da nossa tabela de preços (a IA de vendas só usa estes valores). */
-    public static class PriceItem { public String name, description; public long cents; }
+    public static class PriceItem {
+        public String name, description; public long cents;
+        public long todayCents;                      // preço para fechar hoje (0 = sem condição do dia)
+        public PriceItem() {}
+        PriceItem(String name, long cents, long todayCents, String description) { this.name = name; this.cents = cents; this.todayCents = todayCents; this.description = description; }
+    }
 
     public static class RadarConfig {
         public String agentId;                       // agente (número de WhatsApp) que faz a venda
         public String agency = "", sender = "";      // nome da nossa empresa e de quem assina a mensagem
-        public List<PriceItem> prices = new ArrayList<>();
+        // tabela inicial (você muda na configuração do Radar): cada serviço R$ 450, fechando no dia R$ 400
+        public List<PriceItem> prices = new ArrayList<>(List.of(
+            new PriceItem("Site profissional", 45000, 40000, "site moderno para celular e computador, com fotos, serviços, mapa e botão de WhatsApp"),
+            new PriceItem("Automação de atendimento no WhatsApp", 45000, 40000, "assistente virtual que responde os clientes na hora, 24 horas, tira dúvidas e agenda horários")));
+        public List<String> paymentMethods = new ArrayList<>(List.of("Pix"));
+        public boolean onlyRadar = true;             // o agente de vendas só responde empresas que o Radar contatou
+        public String pixKey, pixName, pixCity;      // Pix direto na sua chave (sem intermediário), quando não há Asaas
         public String pitch = "";                    // prazo, forma de pagamento, portfólio, garantia…
         public boolean priceInFirstMessage;          // mostrar o "a partir de" já na primeira mensagem
         public int dailyLimit = 20;                  // primeiras mensagens por dia
         public int startHour = 9, endHour = 18;      // horário comercial para o primeiro contato
         public List<Integer> days = new ArrayList<>(List.of(1, 2, 3, 4, 5));
+        // negociação: o que a IA de vendas pode conceder (ela nunca passa disso; o servidor confere cada oferta)
+        public int maxDiscountPct;                   // 0 = sem desconto
+        public boolean discountCashOnly = true;      // desconto só à vista
+        public int installments = 1;                 // parcelas sem juros (1 = só à vista)
+        public int deliveryDays;                     // prazo de entrega em dias úteis (0 = não informar)
+        public List<String> bonuses = new ArrayList<>();   // concessões no lugar de desconto (ex.: "1 mês de manutenção grátis")
+        public int offerValidDays = 3;               // validade das ofertas especiais
+    }
+
+    /** Negociação com uma empresa do Radar: a melhor oferta feita e o fechamento. */
+    public static class Deal {
+        public String item, bonus, buyer, email, payment;
+        public long cents, fullCents, at, validUntil, acceptedAt;
+        public int discountPct, installments = 1, offers, rulesStep, concessions, noNeed;
+        public boolean today;                       // condição "fechando hoje" (vale até 23:59 do dia)
+        // cobrança gerada pela IA
+        public String payMethod, payToken, payId, payLink, payCode, payLine, buyerDoc;   // pix | boleto; token da página /pagar; id no Asaas; link; copia e cola; linha digitável
+        public long payCents, payAt, paidAt, receiptAt;   // receiptAt: a empresa mandou o comprovante (você confere e confirma)
+        public String receiptKind;
     }
 
     public static class RadarSearch {
@@ -195,5 +225,6 @@ public final class Models {
         public String status = "novo";              // novo | preparando | pronto | enviado | respondeu | negociando | fechou | perdido | descartado | nao_contatar
         public String agentId, convId, notes, error;
         public long createdAt, updatedAt, sentAt, repliedAt;
+        public Deal deal;                           // negociação (ofertas feitas pela IA de vendas e fechamento)
     }
 }

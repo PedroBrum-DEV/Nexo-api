@@ -12,7 +12,7 @@ import java.time.Duration;
 import java.util.*;
 
 /**
- * Busca de empresas para o Radar. Google Places (Text Search, API nova) com GOOGLE_PLACES_API_KEY;
+ * Busca de empresas para o Radar: OpenStreetMap (grátis, sem chave; ver Osm), Google Places (Text Search, API nova) com GOOGLE_PLACES_API_KEY;
  * sem a chave, um provedor simulado (empresas fictícias) para desenvolver e testar.
  */
 public final class Places {
@@ -43,7 +43,8 @@ public final class Places {
             if (cfg.googlePlacesKey().isEmpty()) throw new IllegalStateException("RADAR_PROVIDER=google exige GOOGLE_PLACES_API_KEY.");
             return new Google(cfg);
         }
-        if (!p.isEmpty() && !p.equals("simulated")) throw new IllegalStateException("RADAR_PROVIDER inválido: " + p + " (use google ou simulated)");
+        if (p.equals("openstreetmap") || p.equals("osm")) return new Osm(cfg);
+        if (!p.isEmpty() && !p.equals("simulated")) throw new IllegalStateException("RADAR_PROVIDER inválido: " + p + " (use openstreetmap, google ou simulated)");
         return new Simulated(cfg);
     }
 

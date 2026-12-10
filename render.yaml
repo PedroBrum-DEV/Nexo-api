@@ -28,12 +28,20 @@ services:
         sync: false
       - key: GROQ_API_KEY        # IA grátis para o período de testes (console.groq.com)
         sync: false
-      - key: GOOGLE_PLACES_API_KEY  # Radar: busca de empresas (Places API (New) no Google Cloud). Vazio = Radar simulado
+      - key: RADAR_PROVIDER      # Radar: openstreetmap = busca grátis, sem chave e sem cartão (ou google, com a chave abaixo)
+        value: openstreetmap
+      - key: GOOGLE_PLACES_API_KEY  # opcional: Places API (New) no Google Cloud (só com RADAR_PROVIDER=google)
         sync: false
       - key: GOOGLE_FREE_TEXT    # teto mensal abaixo da cota grátis do Google (1.000): o Radar para antes de cobrar
         value: "900"
       - key: GOOGLE_FREE_PHOTOS
         value: "900"
+      - key: ASAAS_API_KEY       # opcional: boleto e Pix com baixa automática (Asaas, sem mensalidade). $aact_hmlg_… = sandbox
+        sync: false
+      - key: ASAAS_WEBHOOK_TOKEN # o mesmo token do webhook criado no Asaas (32+ caracteres)
+        sync: false
+      - key: SIGNUP_OPEN         # painel particular: só a primeira conta (a sua) pode ser criada
+        value: "false"
       - key: RADAR_ACCOUNTS      # CPF/CNPJ (só números) de quem usa o Radar; vazio = todas as contas veem
         sync: false
       # --- fixos ---
