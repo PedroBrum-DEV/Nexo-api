@@ -138,6 +138,21 @@ public final class Models {
         public long at, when;                          // at = quando aconteceu; when = horário do atendimento marcado
     }
 
+    // ------------------------------------------------------------------ Íris (assistente fixa) e reuniões
+    public static class IrisLink { public String type, id, label; public IrisLink() {} IrisLink(String type, String id, String label) { this.type = type; this.id = id; this.label = label; } }   // type: doc | empresa | reuniao
+    public static class IrisMsg {
+        public long at; public String w, text;                 // w: u = usuário, i = Íris
+        public List<IrisLink> links = new ArrayList<>();
+        public IrisMsg() {} IrisMsg(long at, String w, String text) { this.at = at; this.w = w; this.text = text; }
+    }
+    /** Uma conversa por empresa, mais a geral (prospectId null). */
+    public static class IrisChat { public String id, owner, prospectId; public List<IrisMsg> msgs = new ArrayList<>(); public long updatedAt; }
+    /** kind: modelo (arquivo enviado, nunca alterado) | documento. file = .docx em base64, quando o original é Word. */
+    public static class IrisDoc { public String id, owner, prospectId, sourceId, title, kind, content, file; public List<String> changes = new ArrayList<>(); public long at, updatedAt; }
+    /** Reunião marcada pelo usuário ou pela Íris. */
+    public static class Meeting { public String id, owner, prospectId, title, place, notes, status = "marcada"; public long startAt, createdAt, updatedAt; public int durMin = 60;
+        Meeting copy() { Meeting m = new Meeting(); m.id = id; m.owner = owner; m.prospectId = prospectId; m.title = title; m.place = place; m.notes = notes; m.status = status; m.startAt = startAt; m.createdAt = createdAt; m.updatedAt = updatedAt; m.durMin = durMin; return m; } }
+
     // ------------------------------------------------------------------ Radar: empresas para vender sites
     /** Um pacote da nossa tabela de preços (a IA de vendas só usa estes valores). */
     public static class PriceItem {
@@ -157,6 +172,7 @@ public final class Models {
         public List<String> paymentMethods = new ArrayList<>(List.of("Pix"));
         public boolean onlyRadar = true;             // o agente de vendas só responde empresas que o Radar contatou
         public String pixKey, pixName, pixCity;      // Pix direto na sua chave (sem intermediário), quando não há Asaas
+        public String offer = "";                    // o que você vende (última oferta usada na busca)
         public String pitch = "";                    // prazo, forma de pagamento, portfólio, garantia…
         public boolean priceInFirstMessage;          // mostrar o "a partir de" já na primeira mensagem
         public int dailyLimit = 20;                  // primeiras mensagens por dia
@@ -186,6 +202,10 @@ public final class Models {
     public static class RadarSearch {
         public String id, cidade, bairro, nicho, status = "running", error;   // running | done | error
         public int found, added, noSite, outdated, ok, skipped;
+        // busca por pedido em texto livre
+        public String pedido, oferta, igMode;
+        public List<String> criterios = new ArrayList<>(), avisos = new ArrayList<>();
+        public int match, maybe, no;
         public long at, doneAt;
     }
 
@@ -204,6 +224,9 @@ public final class Models {
     /** Foto real: do site da empresa ou do Google (com autoria, exibida junto da foto). */
     public static class Photo { public String src, url, ref, author, authorUri; public boolean own; }
     public static class Service { public String name, price; }     // price exatamente como apareceu na fonte (ex.: "R$ 150"); null = sem preço
+
+    /** O quanto a empresa combina com o pedido da busca. match: sim | conferir | nao. offer: o que será oferecido a ela. */
+    public static class Fit { public String match, pedido, offer; public int score; public List<String> reasons = new ArrayList<>(); }
 
     public static class Prospect {
         public String id, owner, searchId, placeId;
@@ -225,6 +248,8 @@ public final class Models {
         public String status = "novo";              // novo | preparando | pronto | enviado | respondeu | negociando | fechou | perdido | descartado | nao_contatar
         public String agentId, convId, notes, error;
         public long createdAt, updatedAt, sentAt, repliedAt;
+        public Fit fit;                             // null = busca antiga, só por site
         public Deal deal;                           // negociação (ofertas feitas pela IA de vendas e fechamento)
+        boolean optOut() { return "nao_contatar".equals(status); }
     }
 }

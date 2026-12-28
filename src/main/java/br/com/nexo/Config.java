@@ -107,6 +107,10 @@ public final class Config {
     public String asaasKey() { return str("ASAAS_API_KEY", ""); }
     public String asaasBase() { return str("ASAAS_BASE_URL", ""); }
     public String asaasWebhookToken() { return str("ASAAS_WEBHOOK_TOKEN", ""); }
+    // Instagram pela API oficial da Meta (Business Discovery): data do último post das empresas do Radar
+    public String instagramUserId() { return str("INSTAGRAM_USER_ID", ""); }
+    public String instagramToken() { return str("INSTAGRAM_TOKEN", ""); }
+    public String instagramBase() { return str("INSTAGRAM_BASE_URL", "https://graph.facebook.com/v25.0"); }
     public String googlePlacesKey() { return str("GOOGLE_PLACES_API_KEY", ""); }
     public String googlePlacesBase() { return str("GOOGLE_PLACES_BASE_URL", "https://places.googleapis.com"); }
     /** CPF/CNPJ (só números) das contas que usam o Radar, separados por vírgula. Vazio = todas as contas. */

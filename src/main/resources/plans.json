@@ -1,8 +1,8 @@
 {
-  "_aviso": "Preços e limites de EXEMPLO. Ajuste depois de medir o custo real por conversa. Para usar outro arquivo: PLANS_FILE=/caminho/plans.json",
+  "_aviso": "Valores em centavos. introCents vale nos introMonths primeiros meses do mensal; yearCents é o total do anual à vista. contactsPerDay = primeiros contatos do Radar por dia; irisPerMonth = mensagens à Íris por mês (bloqueia ao acabar). A cobrança destes planos ainda não é automática. Para usar outro arquivo: PLANS_FILE=/caminho/plans.json",
   "plans": [
-    { "id": "basico",       "name": "Básico",       "priceCents": 9900,  "agents": 1,  "conversations": 300,  "features": ["export"] },
-    { "id": "profissional", "name": "Profissional", "priceCents": 24900, "agents": 3,  "conversations": 1500, "features": ["export", "audio", "image", "calendar", "webhooks"] },
-    { "id": "empresa",      "name": "Empresa",      "priceCents": 59900, "agents": 10, "conversations": 6000, "features": ["export", "audio", "image", "calendar", "webhooks"] }
+    { "id": "basico",       "name": "Essencial",    "priceCents": 10000, "introCents": 5000,  "introMonths": 3, "yearCents": 90000,  "agents": 1,  "conversations": 150, "contactsPerDay": 5,  "irisPerMonth": 100,  "features": ["export", "audio", "image", "calendar", "webhooks"] },
+    { "id": "profissional", "name": "Profissional", "priceCents": 20000, "introCents": 10000, "introMonths": 3, "yearCents": 180000, "agents": 3,  "conversations": 300, "contactsPerDay": 10, "irisPerMonth": 300, "features": ["export", "audio", "image", "calendar", "webhooks"] },
+    { "id": "empresa",      "name": "Empresarial",  "priceCents": 40000, "introCents": 20000, "introMonths": 3, "yearCents": 360000, "agents": 10, "conversations": 750, "contactsPerDay": 25, "irisPerMonth": 1000, "features": ["export", "audio", "image", "calendar", "webhooks"] }
   ]
 }

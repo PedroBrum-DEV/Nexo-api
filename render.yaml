@@ -36,6 +36,10 @@ services:
         value: "900"
       - key: GOOGLE_FREE_PHOTOS
         value: "900"
+      - key: INSTAGRAM_USER_ID   # opcional: API oficial da Meta, para saber a data do último post (Instagram parado)
+        sync: false
+      - key: INSTAGRAM_TOKEN
+        sync: false
       - key: ASAAS_API_KEY       # opcional: boleto e Pix com baixa automática (Asaas, sem mensalidade). $aact_hmlg_… = sandbox
         sync: false
       - key: ASAAS_WEBHOOK_TOKEN # o mesmo token do webhook criado no Asaas (32+ caracteres)

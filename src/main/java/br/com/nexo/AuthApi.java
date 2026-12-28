@@ -27,6 +27,7 @@ public final class AuthApi {
     public void routes(Server s) {
         s.post("/api/auth/register", false, this::register);
         s.post("/api/auth/login", false, this::login);
+        s.get("/api/signup", false, c -> c.json(200, Map.of("open", signupOpen())));
         s.post("/api/auth/refresh", true, this::refresh);
         s.post("/api/auth/logout", true, c -> { db.tx(() -> { db.s().sessions.remove(c.session.id); }); c.empty(204); });
         s.get("/api/me", true, c -> c.json(200, me(c.user)));
@@ -97,9 +98,13 @@ public final class AuthApi {
         return m;
     }
 
+    /** Aceita contas novas? Com SIGNUP_OPEN=false, só enquanto não existe nenhuma conta. */
+    private boolean signupOpen() { return app.cfg.signupOpen() || db.read(() -> db.s().users.isEmpty()); }
+
     private void register(Ctx c) {
         if (app.limiter.limited("register:" + c.ip, app.cfg.registerPerHour(), HOUR)) throw new ApiException(429, "Muitos cadastros deste endereço. Tente de novo mais tarde.");
         String type = c.str("type"), document = clean(c.str("document")), name = c.str("name"), email = c.str("email"), birth = c.str("birthDate"), pw = c.str("password"), company = c.str("company");
+        if ("email".equals(type)) { registerEmail(c, name, email, pw); return; }
         if (!"cpf".equals(type) && !"cnpj".equals(type)) throw bad("Tipo de conta inválido.");
         boolean cpf = type.equals("cpf");
         if (!(cpf ? isCPF(document) : isCNPJ(document))) throw bad((cpf ? "CPF" : "CNPJ") + " inválido.");
@@ -127,23 +132,42 @@ public final class AuthApi {
         c.json(201, out);
     }
 
+    /** Cadastro rápido: só nome, e-mail e senha. O "documento" vira um identificador interno; CPF ou CNPJ fica para a hora de contratar. */
+    private void registerEmail(Ctx c, String name, String email, String pw) {
+        if (name == null || name.trim().length() < 2 || name.length() > 80) throw bad("Informe o seu nome.");
+        if (!emailOk(email)) throw bad("E-mail inválido.");
+        if (!Boolean.TRUE.equals(c.obj().get("adult"))) throw bad("Confirme que você tem 18 anos ou mais.");
+        if (!passOk(pw)) throw bad("Use pelo menos 8 caracteres, com letras e números.");
+        String mail = email.trim().toLowerCase(), hash = sec.hashPassword(pw);
+        Map<String, Object> out = db.tx(() -> {
+            if (!app.cfg.signupOpen() && !db.s().users.isEmpty()) throw new ApiException(403, "Este painel é de uso particular e não aceita novas contas. Entre com a sua conta.");
+            if (byEmail(mail) != null) throw conflict("Já existe uma conta com este e-mail. Entre ou recupere a senha.");
+            User u = new User();
+            u.type = "email"; u.document = "U" + Security.uuid().replace("-", "").substring(0, 23).toUpperCase(); u.name = name.trim(); u.email = mail; u.hash = hash; u.createdAt = System.currentTimeMillis();
+            db.s().users.put(u.document, u);
+            return issue(u, newSession(u, c));
+        });
+        c.json(201, out);
+    }
+
     private User byEmail(String email) {
         String m = email == null ? "" : email.trim().toLowerCase();
         return m.isEmpty() ? null : db.s().users.values().stream().filter(u -> m.equals(u.email)).findFirst().orElse(null);
     }
 
     private void login(Ctx c) {
-        String document = clean(c.str("document")), pw = c.str("password");
+        String raw = c.str("document") == null ? "" : c.str("document").trim(); boolean mail = raw.contains("@");
+        String document = mail ? raw.toLowerCase() : clean(raw), pw = c.str("password");
         if (app.limiter.limited("login:" + c.ip + ":" + document, 10, QUARTER)) throw new ApiException(429, "Muitas tentativas. Aguarde alguns minutos.");
         String stored; long lockedUntil;
-        User u0 = db.read(() -> db.s().users.get(document));
-        if (u0 == null) { sec.burn(pw); throw new ApiException(401, "CPF/CNPJ ou senha incorretos."); }
+        User u0 = db.read(() -> mail ? byEmail(document) : db.s().users.get(document));
+        if (u0 == null) { sec.burn(pw); throw new ApiException(401, "CPF/CNPJ, e-mail ou senha incorretos."); }
         stored = db.read(() -> u0.hash); lockedUntil = db.read(() -> u0.lockedUntil);
         if (lockedUntil > System.currentTimeMillis()) throw new ApiException(429, "Conta bloqueada por alguns minutos após várias tentativas. Tente mais tarde ou recupere a senha.");
         boolean ok = pw != null && sec.checkPassword(pw, stored);
         if (!ok) {
             db.tx(() -> { if (++u0.failedLogins >= MAX_FAILS) { u0.lockedUntil = System.currentTimeMillis() + QUARTER; u0.failedLogins = 0; } });
-            throw new ApiException(401, "CPF/CNPJ ou senha incorretos.");
+            throw new ApiException(401, "CPF/CNPJ, e-mail ou senha incorretos.");
         }
         Map<String, Object> out = db.tx(() -> { u0.failedLogins = 0; u0.lockedUntil = 0; return issue(u0, newSession(u0, c)); });
         c.json(200, out);
@@ -287,6 +311,9 @@ public final class AuthApi {
             s.notifications.removeIf(x -> x.owner.equals(d));        // avisos guardam nome, telefone e horário de clientes
             s.radar.remove(d);
             s.prospects.values().removeIf(x -> x.owner.equals(d));
+            s.irisChats.values().removeIf(x -> x.owner.equals(d));
+            s.irisDocs.values().removeIf(x -> x.owner.equals(d));
+            s.meetings.values().removeIf(x -> x.owner.equals(d));
             s.sessions.values().removeIf(x -> x.document.equals(d));
             s.resets.remove(d);
             s.users.remove(d);
@@ -314,6 +341,9 @@ public final class AuthApi {
             m.put("notifications", s.notifications.stream().filter(x -> x.owner.equals(d)).toList());
             m.put("radar", s.radar.get(d));
             m.put("radarCompanies", s.prospects.values().stream().filter(x -> x.owner.equals(d)).toList());
+            m.put("irisChats", s.irisChats.values().stream().filter(x -> x.owner.equals(d)).toList());
+            m.put("irisDocuments", s.irisDocs.values().stream().filter(x -> x.owner.equals(d)).toList());
+            m.put("meetings", s.meetings.values().stream().filter(x -> x.owner.equals(d)).toList());
             return m;
         });
         c.json(200, out);

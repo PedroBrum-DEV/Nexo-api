@@ -7,7 +7,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /** Ferramentas que a IA pode chamar durante uma conversa. Tudo sempre dentro da conta (owner) e do agente. */
-public final class Tools {
+public final class Tools implements Ai.Toolbox {
     private static final String[] DOW = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"};
     private final App app;
     public final Agent agent;

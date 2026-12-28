@@ -16,7 +16,63 @@ public final class AgendaApi {
 
     public AgendaApi(App app) { this.app = app; this.db = app.db; }
 
-    public void routes(Server s) { s.get("/api/appointments", true, this::list); }
+    public void routes(Server s) {
+        s.get("/api/appointments", true, this::list);
+        s.get("/api/meetings", true, this::meetings);
+        s.post("/api/meetings", true, c -> { Meeting m = new Meeting(); fill(c, m, true); c.json(201, view(add(c.user.document, m, false))); });
+        s.put("/api/meetings/:id", true, c -> c.json(200, db.tx(() -> { Meeting m = own(c).copy(); fill(c, m, false); m.updatedAt = System.currentTimeMillis(); db.s().meetings.put(m.id, m); return view(m); })));
+        s.delete("/api/meetings/:id", true, c -> { db.tx(() -> { db.s().meetings.remove(own(c).id); }); c.empty(204); });
+    }
+
+    // ------------------------------------------------------------------ reuniões do usuário
+    private Meeting own(Ctx c) { Meeting m = db.s().meetings.get(c.params.get("id")); if (m == null || !m.owner.equals(c.user.document)) throw notFound("Reunião não encontrada."); return m; }
+    private Map<String, Object> view(Meeting m) {
+        return db.read(() -> {
+            Map<String, Object> o = new LinkedHashMap<>(); Prospect p = m.prospectId == null ? null : db.s().prospects.get(m.prospectId);
+            o.put("id", m.id); o.put("title", m.title); o.put("start", m.startAt); o.put("end", m.startAt + m.durMin * 60_000L); o.put("durationMin", m.durMin); o.put("place", m.place); o.put("notes", m.notes); o.put("status", m.status);
+            o.put("companyId", p == null ? null : p.id); o.put("company", p == null ? null : p.name); o.put("updatedAt", m.updatedAt);
+            return o;
+        });
+    }
+    private static String text(Ctx c, String k, int max) { String v = c.str(k); if (v != null && v.length() > max) throw bad("Texto grande demais (máximo " + max + " caracteres)."); return v == null || v.isBlank() ? null : v.strip(); }
+    private void fill(Ctx c, Meeting m, boolean create) {
+        Map<String, Object> b = c.obj();
+        if (create || b.containsKey("title")) m.title = text(c, "title", 120);
+        if (create || b.containsKey("start")) { if (!(b.get("start") instanceof Number n)) throw bad("Informe o dia e a hora."); m.startAt = n.longValue(); }
+        if (b.get("durationMin") instanceof Number n) m.durMin = n.intValue();
+        if (b.containsKey("place")) m.place = text(c, "place", 300);
+        if (b.containsKey("notes")) m.notes = text(c, "notes", 2000);
+        if (b.containsKey("companyId")) {
+            String id = c.str("companyId"); Prospect p = id == null ? null : db.read(() -> db.s().prospects.get(id));
+            if (id != null && (p == null || !p.owner.equals(c.user.document))) throw notFound("Empresa não encontrada.");
+            m.prospectId = id;
+        }
+        if (b.get("status") instanceof String s) { if (!List.of("marcada", "cancelada").contains(s)) throw bad("Situação inválida."); m.status = s; }
+        check(m);
+    }
+    private static void check(Meeting m) {
+        if (m.title == null || m.title.isBlank()) throw bad("Diga o assunto da reunião.");
+        if (m.durMin < 5 || m.durMin > 1440) throw bad("A duração precisa ficar entre 5 minutos e 24 horas.");
+        long now = System.currentTimeMillis();
+        if (m.startAt < now - 366L * 86_400_000L || m.startAt > now + 5 * 366L * 86_400_000L) throw bad("Confira a data da reunião.");
+    }
+    /** future: só aceita horário que ainda não passou (a Íris errou o ano ou o dia). */
+    Meeting add(String owner, Meeting m, boolean future) {
+        check(m);
+        if (future && m.startAt < System.currentTimeMillis()) throw bad("esse horário já passou. Confira a data com a pessoa.");
+        if (m.title.length() > 120) m.title = m.title.substring(0, 120);
+        m.id = "mt-" + Security.shortId(); m.owner = owner; m.createdAt = m.updatedAt = System.currentTimeMillis();
+        db.tx(() -> {
+            if (db.s().meetings.values().stream().filter(x -> x.owner.equals(owner)).count() >= 2000) throw conflict("Agenda cheia: apague reuniões antigas.");
+            db.s().meetings.put(m.id, m);
+        });
+        return m;
+    }
+    private void meetings(Ctx c) {
+        long today = LocalDate.now(app.zone).atStartOfDay(app.zone).toInstant().toEpochMilli();
+        long from = day(c.query.get("from"), false, today - 30L * 86_400_000L), to = day(c.query.get("to"), true, today + 366L * 86_400_000L);
+        c.json(200, db.read(() -> db.s().meetings.values().stream().filter(m -> m.owner.equals(c.user.document) && m.startAt >= from && m.startAt <= to).sorted(Comparator.comparingLong(m -> m.startAt)).limit(500).map(this::view).toList()));
+    }
 
     private long day(String iso, boolean end, long def) {
         if (iso == null || iso.isBlank()) return def;

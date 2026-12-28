@@ -10,4 +10,6 @@ java -cp out:out-test br.com.nexo.TestMain
 java -cp out:out-test br.com.nexo.MeetTest
 java -cp out:out-test br.com.nexo.SupabaseTest
 java -cp out:out-test br.com.nexo.RadarTest
+java -cp out:out-test br.com.nexo.PedidoTest
+java -cp out:out-test br.com.nexo.IrisTest
 java -cp out:out-test br.com.nexo.LoadTest

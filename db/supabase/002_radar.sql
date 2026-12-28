@@ -56,7 +56,8 @@ create table if not exists public.prospects (              -- empresas achadas p
   updated_at    bigint,
   sent_at       bigint,
   replied_at    bigint,
-  deal          jsonb                                      -- negociação: melhor oferta feita pela IA de vendas e fechamento
+  deal          jsonb,                                     -- negociação: melhor oferta feita pela IA de vendas e fechamento
+  fit           jsonb                                      -- o quanto combina com o pedido da busca (bancos antigos: 004_radar_pedido.sql)
 );
 create index if not exists prospects_owner_idx on public.prospects (owner, created_at desc);
 create unique index if not exists prospects_slug_idx on public.prospects (slug) where slug is not null;

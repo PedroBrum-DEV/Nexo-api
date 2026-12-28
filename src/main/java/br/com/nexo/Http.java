@@ -155,7 +155,7 @@ public final class Http {
 
         private void dispatch(HttpExchange ex) {
             long t0 = System.nanoTime();
-            Ctx c = new Ctx(ex, clientIp(ex), cfg.maxBodyBytes());
+            Ctx c = new Ctx(ex, clientIp(ex), ex.getRequestURI().getPath().equals("/api/iris/docs") ? Math.max(cfg.maxBodyBytes(), 3_000_000) : cfg.maxBodyBytes());
             int status = 500;
             String route = "unmatched", reqId = Security.shortId();
             Throwable failure = null;

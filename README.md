@@ -27,7 +27,7 @@ Aponte o front para ele: `EXPO_PUBLIC_API_URL=https://SUA-API` no repositório `
 | `TOKEN_TTL_DAYS` | 7 | validade da sessão |
 | `TZ_NAME` | America/Sao_Paulo | fuso dos horários de agendamento |
 | `MAX_AGENTS` | 20 | agentes por conta |
-| `DEFAULT_PLAN` · `PLAN_CHANGE_MODE` · `ADMIN_TOKEN` · `PLANS_FILE` | basico · admin · vazio · plans.json embutido | Planos. `PLAN_CHANGE_MODE=admin`: só a equipe sobe o plano (`POST /api/admin/plan` com `x-admin-token`); reduzir é sempre permitido se o uso couber. `self`: o cliente sobe sozinho (só use com cobrança ligada). Limites e preços do `plans.json` são de EXEMPLO. Passar do limite de conversas **avisa, não bloqueia**. **Não há cobrança**: Pix/cartão/assinatura ainda precisam ser integrados. |
+| `DEFAULT_PLAN` · `PLAN_CHANGE_MODE` · `ADMIN_TOKEN` · `PLANS_FILE` | basico · admin · vazio · plans.json embutido | Planos. `PLAN_CHANGE_MODE=admin`: só a equipe sobe o plano (`POST /api/admin/plan` com `x-admin-token`); reduzir é sempre permitido se o uso couber. `self`: o cliente sobe sozinho (só use com cobrança ligada). `contactsPerDay` limita os primeiros contatos do Radar por dia. Passar do limite de conversas **avisa, não bloqueia**. **Não há cobrança**: Pix/cartão/assinatura ainda precisam ser integrados. |
 | `AI_PROVIDER` · `GROQ_API_KEY` · `GROQ_MODEL` · `GROQ_VISION_MODEL` | vazio · vazio · llama-3.3-70b-versatile · llama-4-scout | IA gratuita para começar (Groq). `AI_PROVIDER` = groq, anthropic ou rules; vazio usa a primeira chave existente. **Os nomes de modelo vêm de memória: confirme no console do Groq.** Troca para o Claude pago = definir `ANTHROPIC_API_KEY` e `AI_PROVIDER=anthropic`. |
 | `ANTHROPIC_API_KEY` · `ANTHROPIC_MODEL` | vazio · claude-sonnet-5-5 | IA de verdade. Sem a chave, um respondedor simples por regras |
 | `RESEND_API_KEY` · `MAIL_FROM` | vazio | e-mails (código de recuperação, aviso de troca de senha). Sem a chave, saem no console |
@@ -60,7 +60,8 @@ Erros vêm como `{ "error": "mensagem em português" }`. Rotas com 🔒 pedem `A
 | Rota | O que faz |
 |---|---|
 | `GET /health` · `GET /api/areas` | saúde · áreas de trabalho (vendas, agendamento…) |
-| `POST /api/auth/register` · `login` | cria conta (CPF/CNPJ, nome, **e-mail**, nascimento 18+, senha) · entra; bloqueia a conta 15 min após 5 erros |
+| `GET /api/signup` | diz se aceita contas novas |
+| `POST /api/auth/register` · `login` | cria conta (CPF/CNPJ, nome, **e-mail**, nascimento 18+, senha; ou `type=email`: só nome, e-mail e senha, precisa da migração `003_conta_email.sql`) · entra com CPF, CNPJ ou e-mail; bloqueia a conta 15 min após 5 erros |
 | 🔒 `POST /api/auth/refresh` · `GET /api/me` | renova o token · dados da conta |
 | 🔒 `PUT /api/auth/password` | troca a senha (atual errada = **403**); derruba as outras sessões e avisa por e-mail |
 | `POST /api/auth/forgot` · `forgot/verify` · `reset` | recuperação **por e-mail**: código de 6 números (10 min, 5 tentativas) → token de uso único → nova senha |
@@ -129,6 +130,38 @@ Erros vêm como `{ "error": "mensagem em português" }`. Rotas com 🔒 pedem `A
 - Se o Supabase cair, o servidor tenta de novo com espera crescente e alerta; `/health/ready` fica falso após 5 falhas seguidas. Uma queda do servidor perde no máximo o que ainda não foi enviado (menos de 1 s); o desligamento normal envia tudo.
 - `DATA_KEY` criptografa só o arquivo local. No Supabase, mensagens e dados ficam em texto (senhas continuam só como hash), protegidos pelo RLS e pela criptografia de disco do Supabase.
 - Testes: `SupabaseTest` usa um PostgREST falso que lê o SQL e recusa coluna inexistente, NOT NULL, chave estrangeira e `check`.
+
+## Íris, documentos e agenda
+
+A Íris é a IA fixa do app (`Iris.java`). Ela só mexe em dados da própria conta e não envia nada para fora: quem manda a mensagem é a pessoa, pelo WhatsApp dela.
+
+| Rota | O que faz |
+| --- | --- |
+| `GET/POST/DELETE /api/iris/chat` | conversa geral ou de uma empresa (`?empresa=`, `companyId`). O POST responde 202 e a resposta chega no GET (`working`) |
+| `GET/POST /api/iris/docs`, `GET/DELETE /api/iris/docs/:id`, `GET .../docx` | documentos: Word (.docx) ou texto, até 2 MB. PDF é recusado com a orientação de salvar como .docx |
+| `GET/POST /api/meetings`, `PUT/DELETE /api/meetings/:id` | reuniões da pessoa; também saem no link `.ics` (`GET /api/calendar/ics-link`) com lembrete de 30 min |
+| `POST/DELETE /api/radar/prospects/:id/contacted` | registra (ou desfaz) o primeiro contato feito pelo WhatsApp da pessoa; conta no limite do plano |
+
+- **IA**: precisa de `ANTHROPIC_API_KEY` ou `GROQ_API_KEY`; sem nenhuma, o chat responde 503. A pesquisa na internet usa a busca do próprio provedor e pode ter custo à parte.
+- **CNPJ**: consulta a BrasilAPI (`CNPJ_BASE_URL` troca o endereço). Não foi testada contra o serviço real.
+- **Contrato igual para outra empresa**: a IA diz quais trechos trocar e a API troca só eles dentro do Word original (`Docx.java`). Trecho não encontrado é avisado.
+- **Limite**: `irisPerMonth` em `plans.json` (100, 300 e 1.000 mensagens).
+- **Supabase**: rode `db/supabase/005_iris_agenda.sql`. Sem ela, conversas, documentos e reuniões ficam só na memória e somem quando o servidor reinicia.
+
+O app novo não mostra mais agentes, conversas, vendas, avisos e relatórios. As rotas continuam aqui, e **agentes ligados continuam atendendo**: pause-os antes se não quiser isso.
+
+## Radar por pedido
+
+`POST /api/radar/search` com `{ cidade, bairro?, pedido, oferta? }`. Exemplos de pedido: "academias com Instagram parado", "empresas que combinam com a venda de podcast".
+
+1. **Entender** (`Finder`): a IA transforma o pedido em ramos, critérios e perfil. Sem IA, por palavras-chave.
+2. **Conferir**: site, avaliações (só com o Google) e Instagram são verificados pelo servidor. O perfil é avaliado pela IA com o nome, o ramo e o texto do site.
+3. **Resultado**: `fit.match` = `sim`, `conferir` ou `nao`, com os motivos. O que não dá para confirmar fica em `conferir`.
+4. **Mensagem e venda** falam da `oferta`. O protótipo só existe quando a oferta é site ou automação, e a IA só cita os preços da tabela que são dessa oferta.
+
+**Instagram**: `INSTAGRAM_USER_ID` e `INSTAGRAM_TOKEN` (API oficial da Meta, Business Discovery; exige uma conta profissional sua e um token de longa duração). Só informa contas profissionais. Sem as chaves, as empresas ficam em "Conferir" com o link do perfil. Testado só com um servidor falso.
+
+**Supabase**: rode `db/supabase/004_radar_pedido.sql`. Sem ela, as empresas são gravadas, mas o resultado da conferência fica só na memória.
 
 ## Radar (empresas para vender sites)
 

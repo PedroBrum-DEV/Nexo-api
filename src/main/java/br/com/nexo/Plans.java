@@ -13,7 +13,9 @@ import static br.com.nexo.Http.*;
 
 /** Planos: limites de agentes e de conversas por mês, recursos liberados por plano e troca de plano. A cobrança em si (Pix/cartão) não está aqui. */
 public final class Plans {
-    public record Plan(String id, String name, long priceCents, int agents, int conversations, Set<String> features) { }
+    public record Plan(String id, String name, long priceCents, int agents, int conversations, Set<String> features,
+                       long introCents, int introMonths, long yearCents, int contactsPerDay, int irisPerMonth) { }
+    private static long num(Map<String, Object> p, String k) { return p.get(k) instanceof Number n ? n.longValue() : 0; } // campos opcionais do plans.json
 
     private final App app;
     private final Map<String, Plan> plans = new LinkedHashMap<>();
@@ -28,7 +30,7 @@ public final class Plans {
             Map<String, Object> p = (Map<String, Object>) o;
             Set<String> f = new LinkedHashSet<>();
             for (Object x : (List<Object>) p.get("features")) f.add((String) x);
-            plans.put((String) p.get("id"), new Plan((String) p.get("id"), (String) p.get("name"), ((Number) p.get("priceCents")).longValue(), ((Number) p.get("agents")).intValue(), ((Number) p.get("conversations")).intValue(), f));
+            plans.put((String) p.get("id"), new Plan((String) p.get("id"), (String) p.get("name"), ((Number) p.get("priceCents")).longValue(), ((Number) p.get("agents")).intValue(), ((Number) p.get("conversations")).intValue(), f, num(p, "introCents"), (int) num(p, "introMonths"), num(p, "yearCents"), (int) num(p, "contactsPerDay"), (int) num(p, "irisPerMonth")));
         }
         if (plans.isEmpty()) throw new IllegalStateException("plans.json sem planos.");
         if (!plans.containsKey(app.cfg.defaultPlan())) throw new IllegalStateException("DEFAULT_PLAN inválido: " + app.cfg.defaultPlan() + " (use um destes: " + plans.keySet() + ")");
@@ -44,6 +46,17 @@ public final class Plans {
     public void require(User u, String feature) {
         if (!has(u, feature)) throw new ApiException(403, "O plano " + of(u).name() + " não inclui " + FEATURE_NAMES.getOrDefault(feature, feature) + ". Troque de plano para liberar.");
     }
+
+    /** Respostas de IA dadas neste mês. */
+    public int irisUsed(User u) { return YearMonth.now(app.zone).toString().equals(u.usage.month) ? u.usage.replies : 0; }
+    /** Chamar dentro de tx: barra a mensagem à Íris quando o plano do mês acabou (0 = sem limite). */
+    public void checkIris(User u) {
+        int max = of(u).irisPerMonth();
+        if (max > 0 && irisUsed(u) >= max) throw new ApiException(429, "Você usou as " + max + " mensagens da Íris deste mês. O limite volta no dia 1º.");
+    }
+
+    /** Primeiros contatos do Radar por dia: o menor entre a configuração da conta e o plano (0 no plano = sem limite). */
+    public int contactsPerDay(User u, int configured) { int p = u == null ? 0 : of(u).contactsPerDay(); return p > 0 ? Math.min(p, configured) : configured; }
 
     /** Conversas de clientes (fora as de teste) iniciadas no mês corrente. Chamar dentro de db.read/tx. */
     long conversationsThisMonth(String owner) {
@@ -73,7 +86,7 @@ public final class Plans {
         long conv = conversationsThisMonth(u.document);
         Map<String, Object> m = new LinkedHashMap<>(summary(p));
         m.put("since", u.planSince == 0 ? null : u.planSince);
-        m.put("agentsUsed", agents);
+        m.put("agentsUsed", agents); m.put("irisUsed", irisUsed(u));
         m.put("conversationsUsed", conv);
         m.put("percent", Math.round(conv * 100.0 / Math.max(1, p.conversations())));
         m.put("status", conv > p.conversations() ? "over" : conv >= p.conversations() * 0.8 ? "warning" : "ok");
@@ -84,6 +97,7 @@ public final class Plans {
     private Map<String, Object> summary(Plan p) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", p.id()); m.put("name", p.name()); m.put("priceCents", p.priceCents()); m.put("agents", p.agents()); m.put("conversations", p.conversations()); m.put("features", p.features());
+        m.put("introCents", p.introCents()); m.put("introMonths", p.introMonths()); m.put("yearCents", p.yearCents()); m.put("contactsPerDay", p.contactsPerDay()); m.put("irisPerMonth", p.irisPerMonth());
         return m;
     }
 
@@ -104,7 +118,7 @@ public final class Plans {
         String tok = app.cfg.adminToken();
         String got = c.header("x-admin-token");
         if (tok.isEmpty() || got == null || !Security.safeEquals(tok, got)) throw notFound("Rota não encontrada.");
-        String doc = c.str("document") == null ? "" : c.str("document").replaceAll("\\D", "");
+        String doc = c.str("document") == null ? "" : Validators.clean(c.str("document"));
         Map<String, Object> out = app.db.tx(() -> {
             User u = app.db.s().users.get(doc);
             if (u == null) throw notFound("Conta não encontrada.");

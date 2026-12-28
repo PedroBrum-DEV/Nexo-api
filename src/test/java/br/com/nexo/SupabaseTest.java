@@ -255,6 +255,14 @@ public class SupabaseTest {
         check("conversa segue e acrescenta", rows("messages").size() >= msgsBefore + 2);
         eq("sem erros depois de reiniciar", problems2, List.of());
 
+        System.out.println("coluna nova ainda não migrada não perde a empresa");
+        List<Col> pc = schema.get("prospects"); schema.put("prospects", new ArrayList<>(pc.stream().filter(c -> !c.name().equals("fit")).toList()));
+        app2.db.tx(() -> { Models.Prospect p = new Models.Prospect(); p.id = "pr-x"; p.owner = doc; p.name = "Academia X"; p.fit = new Models.Fit(); p.fit.match = "sim"; app2.db.s().prospects.put(p.id, p); });
+        sync(app2);
+        eq("empresa gravada sem a coluna", rows("prospects").size(), 1);
+        check("manda rodar a migração, uma vez", problems2.size() == 1 && problems2.get(0).contains("004_radar_pedido.sql"));
+        problems2.clear(); schema.put("prospects", pc);
+
         System.out.println("apagar a conta apaga tudo em cascata");
         eq("apagar conta", call("DELETE", "/api/auth/account", tok2, Map.of("password", "senha1234")).status(), 204);
         sync(app2);

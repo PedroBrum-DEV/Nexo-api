@@ -26,6 +26,8 @@ public final class App {
     public final Meet meet;
     public final Scheduler scheduler;
     public final RadarApi radar;
+    public final AgendaApi agenda;
+    public final Iris iris;
     public final ZoneId zone;
     private Http.Server server;
     private final long startedAt = System.currentTimeMillis();
@@ -55,6 +57,8 @@ public final class App {
         this.chat = new Chat(this);
         this.scheduler = new Scheduler(this);
         this.radar = new RadarApi(this);
+        this.agenda = new AgendaApi(this);
+        this.iris = new Iris(this);
     }
 
     public java.util.List<String> routeList() { return server.routeList(); }
@@ -82,7 +86,8 @@ public final class App {
         new AgentApi(this).routes(server);
         new InsightsApi(this).routes(server);
         new ExtrasApi(this).routes(server);
-        new AgendaApi(this).routes(server);
+        agenda.routes(server);
+        iris.routes(server);
         plans.routes(server);
         new ExportApi(this).routes(server);
         chat.routes(server);

@@ -43,7 +43,13 @@ public final class SupabaseStore {
         t("wa_seen", "id", "id,at", "at.asc,id.asc"),
         opt("radar", "owner", "owner,config,searches,opt_outs,sent_log", "owner.asc"),
         opt("radar_usage", "key", "key,n", "key.asc"),
-        opt("prospects", "id", "id,owner,search_id,place_id,name,nicho,cidade,bairro,address,phone,whatsapp,website,maps_url,primary_type,hours,rating,reviews,in_bairro,site_status,site_score,site_issues,photos,photos_at,summary,headline,subheadline,about,logo,color,instagram,facebook,email,services,highlights,researched_at,slug,message,status,agent_id,conv_id,notes,error,created_at,updated_at,sent_at,replied_at,deal", "id.asc"));
+        opt("prospects", "id", "id,owner,search_id,place_id,name,nicho,cidade,bairro,address,phone,whatsapp,website,maps_url,primary_type,hours,rating,reviews,in_bairro,site_status,site_score,site_issues,photos,photos_at,summary,headline,subheadline,about,logo,color,instagram,facebook,email,services,highlights,researched_at,slug,message,status,agent_id,conv_id,notes,error,created_at,updated_at,sent_at,replied_at,deal,fit", "id.asc"),
+        opt("iris_chats", "id", "id,owner,prospect_id,msgs,updated_at", "id.asc"),
+        opt("iris_docs", "id", "id,owner,prospect_id,source_id,title,kind,content,file,changes,at,updated_at", "id.asc"),
+        opt("meetings", "id", "id,owner,prospect_id,title,place,notes,status,start_at,dur_min,created_at,updated_at", "id.asc"));
+    /** Colunas de migrações novas: se ainda não existem no projeto, a linha é gravada sem elas (e o aviso sai uma vez). */
+    private static final Map<String, String> NEW_COLS = Map.of("prospects.fit", "004_radar_pedido.sql");
+    private final Set<String> dropped = Collections.synchronizedSet(new HashSet<>());
     /** Tabelas opcionais que não existem no projeto (falta rodar a migração). */
     final Set<String> missing = Collections.synchronizedSet(new HashSet<>());
     static final List<String> MSG_COLS = List.of("conv_id", "at", "who", "text", "note");
@@ -120,9 +126,11 @@ public final class SupabaseStore {
             case "requests" -> s.requests.values(); case "appts" -> s.appts.values(); case "leads" -> s.leads.values(); case "docs" -> s.docs.values();
             case "notifications" -> s.notifications; case "wa_seen" -> s.seen;
             case "radar" -> s.radar.values(); case "prospects" -> s.prospects.values(); case "radar_usage" -> s.googleUsage.values();
+            case "iris_chats" -> s.irisChats.values(); case "iris_docs" -> s.irisDocs.values(); case "meetings" -> s.meetings.values();
             default -> throw new IllegalArgumentException(table);
         };
     }
+    private static String docSig(IrisDoc d) { return d.updatedAt + "|" + d.title + "|" + d.changes.size(); }
     private Map<String, Object> rowOf(Table t, Object o) {
         if (t.name().equals("wa_seen")) { Map<String, Object> r = new LinkedHashMap<>(); r.put("id", o); r.put("at", seenAt.computeIfAbsent((String) o, k -> System.currentTimeMillis())); return r; }
         return row(t, o);
@@ -162,7 +170,7 @@ public final class SupabaseStore {
             catch (IllegalStateException e) {
                 if (!t.optional() || !e.getMessage().contains(" 404 ")) throw e;
                 missing.add(t.name());
-                onError.accept("[banco] a tabela " + t.name() + " não existe no Supabase: rode db/supabase/002_radar.sql. Até lá, o Radar guarda os dados só na memória.");
+                onError.accept("[banco] a tabela " + t.name() + " não existe no Supabase: rode db/supabase/" + (t.name().startsWith("iris") || t.name().equals("meetings") ? "005_iris_agenda.sql" : "002_radar.sql") + ". Até lá, esses dados ficam só na memória e somem ao reiniciar.");
                 continue;
             }
             switch (t.name()) {
@@ -180,6 +188,9 @@ public final class SupabaseStore {
                 case "wa_seen" -> rows.forEach(r -> { String id = (String) r.get("id"); s.seen.add(id); seenAt.put(id, ((Number) r.get("at")).longValue()); });
                 case "radar" -> rows.forEach(r -> { RadarState x = entity(t, r, RadarState.class); s.radar.put(x.owner, x); });
                 case "prospects" -> rows.forEach(r -> { Prospect x = entity(t, r, Prospect.class); s.prospects.put(x.id, x); });
+                case "iris_chats" -> rows.forEach(r -> { IrisChat x = entity(t, r, IrisChat.class); s.irisChats.put(x.id, x); });
+                case "iris_docs" -> rows.forEach(r -> { IrisDoc x = entity(t, r, IrisDoc.class); s.irisDocs.put(x.id, x); });
+                case "meetings" -> rows.forEach(r -> { Meeting x = entity(t, r, Meeting.class); s.meetings.put(x.id, x); });
                 case "radar_usage" -> rows.forEach(r -> { UsageRow x = entity(t, r, UsageRow.class); s.googleUsage.put(x.key, x); });
                 default -> { }
             }
@@ -197,7 +208,7 @@ public final class SupabaseStore {
         for (Table t : TABLES) {
             if (missing.contains(t.name())) continue;
             Map<String, String> snap = snaps.computeIfAbsent(t.name(), k -> new HashMap<>());
-            for (Object o : items(t.name(), s)) { Map<String, Object> r = rowOf(t, o); snap.put(String.valueOf(r.get(t.pk())), Json.write(r)); }
+            for (Object o : items(t.name(), s)) { if (o instanceof IrisDoc d) { snap.put(d.id, docSig(d)); continue; } Map<String, Object> r = rowOf(t, o); snap.put(String.valueOf(r.get(t.pk())), Json.write(r)); }
         }
         for (Conversation c : s.conversations.values()) msgSnap.put(c.id, c.msgs.stream().map(SupabaseStore::msgSig).toList());
         return s;
@@ -217,8 +228,10 @@ public final class SupabaseStore {
             Map<String, String> snap = snaps.computeIfAbsent(t.name(), k -> new HashMap<>());
             List<Map<String, Object>> up = new ArrayList<>(); Map<String, String> fresh = new LinkedHashMap<>(); Set<String> present = new HashSet<>();
             for (Object o : items(t.name(), s)) {
+                // documento pode ter um Word de megabytes: só o texto muda junto com updated_at, então a data basta como assinatura
+                if (o instanceof IrisDoc d && docSig(d).equals(snap.get(d.id))) { present.add(d.id); continue; }
                 Map<String, Object> r = rowOf(t, o);
-                String pk = String.valueOf(r.get(t.pk())), sig = Json.write(r);
+                String pk = String.valueOf(r.get(t.pk())), sig = o instanceof IrisDoc d ? docSig(d) : Json.write(r);
                 present.add(pk);
                 if (!sig.equals(snap.get(pk))) { up.add(r); fresh.put(pk, sig); }
             }
@@ -298,13 +311,26 @@ public final class SupabaseStore {
         }
     }
 
+    private static List<Map<String, Object>> without(List<Map<String, Object>> rows, String col) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : rows) { Map<String, Object> x = new LinkedHashMap<>(r); x.remove(col); out.add(x); }
+        return out;
+    }
+
     /** true = gravou; false = o servidor recusou (400/409/422); lança Transient se for problema de rede/servidor/chave. */
     private boolean post(Op op, List<Map<String, Object>> rows) throws Transient, InterruptedException {
         boolean upsert = op.kind().equals("upsert");
+        for (String c : dropped) if (c.startsWith(op.table() + ".")) rows = without(rows, c.substring(op.table().length() + 1));
         try {
             HttpResponse<String> r = send("POST", "/" + op.table() + (upsert ? "?on_conflict=" + enc(op.col()) : ""), Json.write(rows), (upsert ? "resolution=merge-duplicates," : "") + "return=minimal");
             if (r.statusCode() < 300) return true;
             if (isTransient(r.statusCode())) throw new Transient("POST " + op.table() + " → " + r.statusCode() + " " + r.body());
+            if (r.statusCode() == 400) for (var nc : NEW_COLS.entrySet()) {
+                String col = nc.getKey().substring(nc.getKey().indexOf('.') + 1);
+                if (!nc.getKey().equals(op.table() + "." + col) || !r.body().contains("'" + col + "'") || !dropped.add(nc.getKey())) continue;
+                onError.accept("[banco] falta a coluna " + nc.getKey() + " no Supabase: rode db/supabase/" + nc.getValue() + " e reinicie. Até lá, esse dado fica só na memória.");
+                return post(op, rows);
+            }
             if (rows.size() == 1) onError.accept("[banco] " + op.table() + " recusado (" + r.statusCode() + "): " + r.body());
             return false;
         } catch (IOException e) { throw new Transient(e.getMessage()); }

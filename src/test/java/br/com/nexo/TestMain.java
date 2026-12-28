@@ -620,6 +620,31 @@ public class TestMain {
             check("conta de outro cliente não vê o plano alheio", ((Number) call("GET", "/api/plan", (String) call("POST", "/api/auth/register", null, reg(cpf(9), "outro-plano@exemplo.com", "senha1234")).o().get("token"), null).o().get("conversationsUsed")).intValue() == 0);
         } finally { base = psaved; papp.stop(); }
 
+        // --- conta só com e-mail, login por e-mail e planos de fábrica
+        Map<String, String> eenv = envOf("PORT", "0", "DATA_FILE", ":memory:", "JWT_SECRET", "quinto-segredo-de-teste-com-32-caracteres", "PBKDF2_ITERATIONS", "1000", "DISABLE_SCHEDULER", "true", "DEFAULT_PLAN", "basico", "SIGNUP_OPEN", "false");
+        App eapp = new App(new Config(eenv));
+        int ep = eapp.start(); String esaved = base; base = "http://localhost:" + ep;
+        try {
+            eq("cadastro aberto para a primeira conta", call("GET", "/api/signup", null, null).o().get("open"), true);
+            Map<String, Object> er = new HashMap<>(Map.of("type", "email", "name", "Bia", "email", "Bia@Exemplo.com", "password", "senha1234"));
+            eq("sem confirmar 18 anos é recusado", call("POST", "/api/auth/register", null, er).status, 400);
+            er.put("adult", true);
+            R ec = call("POST", "/api/auth/register", null, er);
+            eq("cria conta só com e-mail", ec.status, 201);
+            check("identificador interno não é CPF nem CNPJ", String.valueOf(((Map<?, ?>) ec.o().get("user")).get("document")).matches("U[0-9A-F]{23}"));
+            eq("cadastro fecha depois da primeira conta", call("GET", "/api/signup", null, null).o().get("open"), false);
+            er.put("email", "outra@exemplo.com");
+            eq("cadastro fechado recusa conta por e-mail", call("POST", "/api/auth/register", null, er).status, 403);
+            eq("entra pelo e-mail", call("POST", "/api/auth/login", null, Map.of("document", " bia@exemplo.com ", "password", "senha1234")).status, 200);
+            eq("senha errada pelo e-mail", call("POST", "/api/auth/login", null, Map.of("document", "bia@exemplo.com", "password", "errada123")).status, 401);
+            eq("e-mail sem conta", call("POST", "/api/auth/login", null, Map.of("document", "x@exemplo.com", "password", "senha1234")).status, 401);
+            Map<String, Object> ev = call("GET", "/api/plan", (String) ec.o().get("token"), null).o();
+            eq("plano Essencial", ev.get("name"), "Essencial");
+            eq("preço de entrada", ((Number) ev.get("introCents")).intValue(), 5000);
+            eq("preço anual", ((Number) ev.get("yearCents")).intValue(), 90000);
+            eq("contatos por dia: vale o limite do plano", ((Number) ((Map<?, ?>) call("GET", "/api/radar", (String) ec.o().get("token"), null).o().get("limits")).get("perDay")).intValue(), 5);
+        } finally { base = esaved; eapp.stop(); }
+
         // --- Groq (formato OpenAI): ferramenta, resposta final, 429 com nova tentativa, imagem
         AtomicReference<String> gBody = new AtomicReference<>();
         int[] gCalls = {0};

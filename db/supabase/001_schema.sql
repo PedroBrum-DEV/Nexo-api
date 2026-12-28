@@ -11,8 +11,8 @@
 
 -- ---------------------------------------------------------------- conta
 create table if not exists public.users (
-  document        text primary key,                       -- CPF ou CNPJ, só números
-  type            text not null check (type in ('cpf', 'cnpj')),
+  document        text primary key,                       -- CPF, CNPJ ou, na conta só com e-mail, um identificador interno (U...)
+  type            text not null check (type in ('cpf', 'cnpj', 'email')),
   name            text not null,
   email           text not null,
   company         text,

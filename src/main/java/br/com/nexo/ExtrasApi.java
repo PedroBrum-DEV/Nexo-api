@@ -60,7 +60,7 @@ public final class ExtrasApi {
             if (u == null || !app.plans.has(u, "calendar")) return null;
             StringBuilder b = new StringBuilder();
             line(b, "BEGIN:VCALENDAR"); line(b, "VERSION:2.0"); line(b, "PRODID:-//Nexo//Agenda//PT-BR"); line(b, "CALSCALE:GREGORIAN"); line(b, "METHOD:PUBLISH");
-            line(b, "X-WR-CALNAME:Nexo - agendamentos"); line(b, "X-WR-TIMEZONE:" + app.zone);
+            line(b, "X-WR-CALNAME:Nexo"); line(b, "REFRESH-INTERVAL;VALUE=DURATION:PT1H"); line(b, "X-PUBLISHED-TTL:PT1H"); line(b, "X-WR-TIMEZONE:" + app.zone);
             java.time.format.DateTimeFormatter f2 = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(java.time.ZoneOffset.UTC);
             long now = System.currentTimeMillis(), cutoff = now - 30L * 86_400_000L;
             String stamp = f2.format(java.time.Instant.ofEpochMilli(now));
@@ -77,6 +77,18 @@ public final class ExtrasApi {
                 line(b, "DESCRIPTION:" + esc("Agendado pelo agente " + (ag == null ? "" : ag.name) + (a.confirm != null && a.confirm.equals("yes") ? ". Presença confirmada." : "") + (meeting && a.topic != null ? " Assunto: " + a.topic + "." : "") + (meeting && a.meetUrl != null ? " Link da chamada: " + a.meetUrl : "")));
                 if (meeting && a.meetUrl != null) { line(b, "LOCATION:" + esc(a.meetUrl)); line(b, "URL:" + a.meetUrl); }
                 line(b, "STATUS:" + (booked ? "CONFIRMED" : "CANCELLED")); line(b, "END:VEVENT");
+            }
+            for (Meeting m : db.s().meetings.values()) {
+                if (!m.owner.equals(u.document) || m.startAt < cutoff - 335L * 86_400_000L) continue;
+                Prospect p = m.prospectId == null ? null : db.s().prospects.get(m.prospectId);
+                line(b, "BEGIN:VEVENT"); line(b, "UID:" + m.id + "@nexo"); line(b, "DTSTAMP:" + stamp); line(b, "LAST-MODIFIED:" + f2.format(java.time.Instant.ofEpochMilli(m.updatedAt)));
+                line(b, "DTSTART:" + f2.format(java.time.Instant.ofEpochMilli(m.startAt))); line(b, "DTEND:" + f2.format(java.time.Instant.ofEpochMilli(m.startAt + m.durMin * 60_000L)));
+                line(b, "SUMMARY:" + esc(m.title + (p == null ? "" : " - " + p.name)));
+                if (m.notes != null) line(b, "DESCRIPTION:" + esc(m.notes));
+                if (m.place != null) line(b, "LOCATION:" + esc(m.place));
+                line(b, "STATUS:" + (m.status.equals("marcada") ? "CONFIRMED" : "CANCELLED"));
+                if (m.status.equals("marcada")) { line(b, "BEGIN:VALARM"); line(b, "ACTION:DISPLAY"); line(b, "DESCRIPTION:" + esc(m.title)); line(b, "TRIGGER:-PT30M"); line(b, "END:VALARM"); }
+                line(b, "END:VEVENT");
             }
             line(b, "END:VCALENDAR");
             return b.toString();

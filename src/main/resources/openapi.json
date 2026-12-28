@@ -114,11 +114,15 @@
         "properties": {
          "type": {
           "type": "string",
-          "description": "cpf ou cnpj"
+          "description": "cpf, cnpj ou email (conta rápida: name, email, password e adult=true)"
+         },
+         "adult": {
+          "type": "boolean",
+          "description": "tipo email: confirma 18 anos ou mais"
          },
          "document": {
           "type": "string",
-          "description": "CPF ou CNPJ"
+          "description": "CPF ou CNPJ (tipos cpf e cnpj)"
          },
          "name": {
           "type": "string",
@@ -142,10 +146,8 @@
         },
         "required": [
          "type",
-         "document",
          "name",
          "email",
-         "birthDate",
          "password"
         ]
        }
@@ -178,7 +180,8 @@
         "type": "object",
         "properties": {
          "document": {
-          "type": "string"
+          "type": "string",
+          "description": "CPF, CNPJ ou e-mail"
          },
          "password": {
           "type": "string"
@@ -194,6 +197,19 @@
         ]
        }
       }
+     }
+    }
+   }
+  },
+  "/api/signup": {
+   "get": {
+    "tags": [
+     "Conta"
+    ],
+    "summary": "Diz se o servidor aceita contas novas (SIGNUP_OPEN)",
+    "responses": {
+     "200": {
+      "description": "{ open }"
      }
     }
    }
@@ -2091,6 +2107,579 @@
     ]
    }
   },
+  "/api/meetings": {
+   "get": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Reuniões marcadas pelo usuário ou pela Íris",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Marca uma reunião",
+    "responses": {
+     "201": {
+      "description": "reunião"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "title": {
+          "type": "string"
+         },
+         "start": {
+          "type": "integer",
+          "description": "milissegundos desde 1970"
+         },
+         "durationMin": {
+          "type": "integer",
+          "description": "padrão 60"
+         },
+         "place": {
+          "type": "string"
+         },
+         "notes": {
+          "type": "string"
+         },
+         "companyId": {
+          "type": "string",
+          "description": "empresa do Radar"
+         }
+        },
+        "required": [
+         "title",
+         "start"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/meetings/{id}": {
+   "put": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Edita ou cancela (status marcada|cancelada)",
+    "responses": {
+     "200": {
+      "description": "reunião"
+     },
+     "404": {
+      "description": "não encontrada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "title": {
+          "type": "string"
+         },
+         "start": {
+          "type": "integer"
+         },
+         "durationMin": {
+          "type": "integer"
+         },
+         "place": {
+          "type": "string"
+         },
+         "notes": {
+          "type": "string"
+         },
+         "companyId": {
+          "type": "string"
+         },
+         "status": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Apaga a reunião",
+    "responses": {
+     "204": {
+      "description": "apagada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/iris/chats": {
+   "get": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Conversas com a Íris",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/iris/chat": {
+   "get": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Mensagens de uma conversa; working = a Íris está respondendo",
+    "responses": {
+     "200": {
+      "description": "conversa"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "empresa",
+      "in": "query",
+      "required": false,
+      "description": "id da empresa do Radar; vazio = conversa geral",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Envia uma mensagem. A resposta sai em segundo plano: consulte GET /api/iris/chat",
+    "responses": {
+     "202": {
+      "description": "respondendo"
+     },
+     "409": {
+      "description": "ainda respondendo"
+     },
+     "429": {
+      "description": "limite do plano"
+     },
+     "503": {
+      "description": "sem IA"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "message": {
+          "type": "string"
+         },
+         "companyId": {
+          "type": "string"
+         },
+         "docs": {
+          "type": "array",
+          "description": "ids de documentos anexados"
+         }
+        },
+        "required": [
+         "message"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Apaga a conversa",
+    "responses": {
+     "204": {
+      "description": "apagada"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "empresa",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/iris/docs": {
+   "get": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Documentos",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "post": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Envia um modelo: Word (.docx) ou texto",
+    "responses": {
+     "201": {
+      "description": "documento"
+     },
+     "400": {
+      "description": "formato inválido"
+     },
+     "413": {
+      "description": "grande demais"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "name": {
+          "type": "string",
+          "description": "nome do arquivo"
+         },
+         "base64": {
+          "type": "string"
+         },
+         "text": {
+          "type": "string"
+         },
+         "companyId": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "name"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/iris/docs/{id}": {
+   "get": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Um documento, com o texto e as trocas feitas",
+    "responses": {
+     "200": {
+      "description": "documento"
+     },
+     "404": {
+      "description": "não encontrado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Apaga o documento",
+    "responses": {
+     "204": {
+      "description": "apagado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/iris/docs/{id}/docx": {
+   "get": {
+    "tags": [
+     "Íris"
+    ],
+    "summary": "Baixa em Word",
+    "responses": {
+     "200": {
+      "description": "arquivo .docx"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/radar/prospects/{id}/contacted": {
+   "post": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Marca o primeiro contato feito pelo WhatsApp do próprio usuário",
+    "responses": {
+     "200": {
+      "description": "empresa"
+     },
+     "409": {
+      "description": "já contatada ou pediu para sair"
+     },
+     "429": {
+      "description": "limite do plano"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "message": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Radar"
+    ],
+    "summary": "Desfaz o primeiro contato (não enviou)",
+    "responses": {
+     "200": {
+      "description": "empresa"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
   "/api/plans": {
    "get": {
     "tags": [
@@ -2598,7 +3187,7 @@
     "tags": [
      "Radar"
     ],
-    "summary": "Busca empresas por cidade, bairro e nicho (roda em segundo plano)",
+    "summary": "Busca empresas por um pedido em texto livre ou por nicho (roda em segundo plano)",
     "responses": {
      "202": {
       "description": "busca iniciada"
@@ -2625,14 +3214,21 @@
          "bairro": {
           "type": "string"
          },
+         "pedido": {
+          "type": "string",
+          "description": "ex.: academias com Instagram parado; empresas que comprariam produção de podcast"
+         },
+         "oferta": {
+          "type": "string",
+          "description": "o que você vende"
+         },
          "nicho": {
           "type": "string",
-          "description": "ex.: barbearia"
+          "description": "ex.: barbearia; obrigatório sem pedido"
          }
         },
         "required": [
-         "cidade",
-         "nicho"
+         "cidade"
         ]
        }
       }
@@ -2782,7 +3378,7 @@
     "tags": [
      "Radar"
     ],
-    "summary": "Manda para a IA de vendas: pesquisa, protótipo e rascunho da mensagem (segundo plano)",
+    "summary": "Manda para a IA de vendas: pesquisa e rascunho da mensagem; protótipo só quando a oferta é site (segundo plano)",
     "responses": {
      "202": {
       "description": "pesquisando"
@@ -2804,6 +3400,21 @@
       }
      }
     ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "oferta": {
+          "type": "string",
+          "description": "o que oferecer a esta empresa"
+         }
+        }
+       }
+      }
+     }
+    },
     "security": [
      {
       "bearer": []

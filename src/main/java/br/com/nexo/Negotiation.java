@@ -122,6 +122,19 @@ final class Negotiation {
         10. Estilo e ética: 1 a 3 frases por mensagem, tom de conversa de WhatsApp, uma pergunta por vez, espelhe o jeito da pessoa. Persuasão honesta: nada de inventar números, clientes, depoimentos ou escassez; a única urgência é a condição real de hoje. Se a pessoa disser não com clareza, respeite.
         """;
 
+    /** Roteiro para qualquer oferta que não seja site ou automação. */
+    static final String PLAYBOOK_GENERIC = """
+        Como conduzir (uma etapa por mensagem, uma pergunta por vez):
+        1. Entenda como a empresa faz hoje e se existe um problema que a nossa oferta resolve.
+        2. Se existir, ajude a pessoa a dizer com as palavras dela o que ganharia. Use só os números que ela contar.
+        3. Explique a oferta em 1 ou 2 frases, ligada ao que ela disse. Não prometa resultado.
+        4. Preço: só o que está na tabela. Sem tabela para esta oferta, diga que a equipe envia a proposta e use request_human.
+        5. Objeções: acolha, tire a dúvida e não insista. Se a oferta não servir para a empresa, diga isso com honestidade.
+        6. Desconto, bônus, parcelas ou condição de hoje só existem depois de make_offer: use exatamente o texto devolvido.
+        7. Quando ela aceitar, use close_deal e depois create_payment. Envie o link e o código como a ferramenta devolver e peça o comprovante. Quem confirma o pagamento é a equipe. Nunca escreva chave Pix por conta própria nem peça dados de cartão.
+        8. Estilo: 1 a 3 frases, tom de conversa. Nada de números, clientes, depoimentos ou urgência inventados. Se a pessoa disser não, agradeça e encerre.
+        """;
+
     // ------------------------------------------------------------------ ferramentas
     static Map<String, Object> offerDef() {
         return Map.of("name", "make_offer", "description",
