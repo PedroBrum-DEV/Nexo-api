@@ -137,6 +137,9 @@ public final class RadarApi {
         return days + ", " + cf.startHour + "h às " + cf.endHour + "h";
     }
 
+    /** Logo para as listas: só endereço https (o app não abre imagem sem segurança). */
+    static String logo(Prospect p) { return p.logo != null && p.logo.matches("(?i)https://[^\\s\"'<>]{4,600}") ? p.logo : null; }
+
     private Map<String, Object> summary(Prospect p) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", p.id); m.put("name", p.name); m.put("nicho", p.nicho); m.put("bairro", p.bairro); m.put("cidade", p.cidade); m.put("address", p.address);
@@ -146,7 +149,7 @@ public final class RadarApi {
         List<Photo> ord = Prototype.ordered(p);
         boolean thumb = !ord.isEmpty() && ("site".equals(ord.get(0).src) || places.simulated());
         m.put("status", p.status); m.put("searchId", p.searchId); m.put("photo", thumb ? base() + "/p/" + p.slug + "/foto/0" : null); m.put("photoCount", p.photos.size());
-        m.put("fit", p.fit); m.put("instagram", p.instagram); m.put("siteOffer", Finder.siteOffer(p));
+        m.put("fit", p.fit); m.put("instagram", Insta.user(p.instagram) == null ? null : p.instagram); m.put("logo", logo(p)); m.put("siteOffer", Finder.siteOffer(p));
         m.put("prepared", p.researchedAt > 0); m.put("error", p.error); m.put("createdAt", p.createdAt); m.put("updatedAt", p.updatedAt); m.put("sentAt", p.sentAt); m.put("repliedAt", p.repliedAt);
         return m;
     }
@@ -197,7 +200,34 @@ public final class RadarApi {
                 .limit(1000).map(this::summary).toList());
             return m;
         });
+        out.put("logosPending", findLogos(d));
         c.json(200, out);
+    }
+
+    /** Empresas salvas antes de o Radar guardar o logo: procura uma vez, em segundo plano, sem segurar a tela. */
+    private final Set<String> logoTried = ConcurrentHashMap.newKeySet();
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> logoLeft = new ConcurrentHashMap<>();
+    private boolean findLogos(String owner) {
+        var left = logoLeft.computeIfAbsent(owner, k -> new java.util.concurrent.atomic.AtomicInteger());
+        if (left.get() > 0) return true;
+        List<Prospect> todo = db.read(() -> db.s().prospects.values().stream().filter(p -> p.owner.equals(owner) && p.logo == null && p.website != null && Set.of("ok", "ultrapassado").contains(p.siteStatus) && !logoTried.contains(p.id)).limit(80).toList());
+        if (todo.isEmpty() || !left.compareAndSet(0, todo.size())) return left.get() > 0;
+        for (Prospect p : todo) {
+            logoTried.add(p.id);
+            Thread.startVirtualThread(() -> {
+                try {
+                    checks.acquire();
+                    try {
+                        SiteCheck.Page pg = fetcher.get(db.read(() -> p.website));
+                        String found = pg.status() < 400 ? SiteCheck.logo(pg) : null;
+                        if (found != null) db.tx(() -> { p.logo = found; });
+                    } finally { checks.release(); }
+                } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                catch (Exception e) { /* site fora do ar: fica com as iniciais */ }
+                finally { left.decrementAndGet(); }
+            });
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ busca por pedido
@@ -486,7 +516,7 @@ public final class RadarApi {
                     checks.acquire();
                     SiteCheck.Analysis an;
                     try { an = SiteCheck.analyze(p.website, fetcher); } finally { checks.release(); }
-                    db.tx(() -> { p.siteStatus = an.status(); p.siteScore = an.score(); p.siteIssues = new ArrayList<>(an.issues()); p.updatedAt = System.currentTimeMillis(); });
+                    db.tx(() -> { p.siteStatus = an.status(); p.siteScore = an.score(); p.siteIssues = new ArrayList<>(an.issues()); if (an.logo() != null) p.logo = an.logo(); p.updatedAt = System.currentTimeMillis(); });
                 } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }));
             for (Thread t : ts) t.join(60_000);
@@ -741,7 +771,7 @@ public final class RadarApi {
                 p.photos = photos; p.photosAt = System.currentTimeMillis();
                 p.services = fsv; p.highlights = highlights; p.headline = fh; p.subheadline = fs; p.about = fa;
                 p.summary = fan != null ? fsum + "\nArgumento: " + fan : fsum;
-                p.color = f.color; p.logo = f.logo; p.instagram = f.instagram != null ? f.instagram : SiteCheck.social(p.website == null ? "" : p.website) && p.website.contains("instagram") ? p.website : null;
+                p.color = f.color; if (f.logo != null) p.logo = f.logo; p.instagram = f.instagram != null ? f.instagram : SiteCheck.social(p.website == null ? "" : p.website) && p.website.contains("instagram") ? p.website : null;
                 p.facebook = f.facebook; p.email = f.email;
                 if (p.whatsapp == null && f.whatsapp != null) p.whatsapp = f.whatsapp;      // achou o WhatsApp no site (o mapa nem sempre tem telefone)
                 p.message = msg; p.researchedAt = System.currentTimeMillis(); p.status = "pronto"; p.error = null; p.updatedAt = System.currentTimeMillis();

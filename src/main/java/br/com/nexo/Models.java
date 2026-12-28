@@ -142,6 +142,7 @@ public final class Models {
     public static class IrisLink { public String type, id, label; public IrisLink() {} IrisLink(String type, String id, String label) { this.type = type; this.id = id; this.label = label; } }   // type: doc | empresa | reuniao
     public static class IrisMsg {
         public long at; public String w, text;                 // w: u = usuário, i = Íris
+        public boolean failed;                                 // a Íris não conseguiu responder: a tela oferece tentar de novo
         public List<IrisLink> links = new ArrayList<>();
         public IrisMsg() {} IrisMsg(long at, String w, String text) { this.at = at; this.w = w; this.text = text; }
     }

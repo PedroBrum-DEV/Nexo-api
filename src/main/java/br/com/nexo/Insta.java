@@ -30,13 +30,16 @@ public interface Insta {
         return simulated ? new Simulated() : new Off();
     }
 
+    /** Perfil de prefeitura ou governo aparece no site de academias e postos públicos, mas não é da empresa. */
+    java.util.regex.Pattern PUBLIC = java.util.regex.Pattern.compile("prefeitura.*|pref(sp|rio|bh|poa|[._].*)|governo.*|gov(br|sp|rj|mg|pr|[._].*)|cidadede.*");
+
     /** "https://www.instagram.com/fulano/?hl=pt" → "fulano"; null se não for endereço de perfil. */
     static String user(String url) {
         if (url == null) return null;
         var m = java.util.regex.Pattern.compile("(?i)instagram\\.com/(?:#!/)?@?([a-z0-9._]{1,30})(?:[/?#]|$)").matcher(url.strip());
         if (!m.find()) return null;
         String u = m.group(1).toLowerCase(Locale.ROOT);
-        return Set.of("p", "reel", "reels", "explore", "stories", "accounts", "tv", "direct", "about", "legal").contains(u) ? null : u;
+        return Set.of("p", "reel", "reels", "explore", "stories", "accounts", "tv", "direct", "about", "legal").contains(u) || PUBLIC.matcher(u).matches() ? null : u;
     }
 
     final class Off implements Insta {

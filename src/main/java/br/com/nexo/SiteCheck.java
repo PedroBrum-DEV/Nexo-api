@@ -22,7 +22,10 @@ public final class SiteCheck {
     }
     public interface Fetcher { Page get(String url) throws Exception; }
 
-    public record Analysis(String status, int score, List<String> issues) {}
+    /** logo = endereço da imagem que representa a empresa (null = não achou). */
+    public record Analysis(String status, int score, List<String> issues, String logo) {
+        Analysis(String status, int score, List<String> issues) { this(status, score, issues, null); }
+    }
 
     /** O que a pesquisa achou no site (tudo tirado do próprio site; nada inventado). */
     public static final class Found {
@@ -74,7 +77,50 @@ public final class SiteCheck {
         if (!low.contains("wa.me") && !low.contains("api.whatsapp.com") && !low.contains("whatsapp")) { score += 5; issues.add("Sem botão de WhatsApp"); }
         if (visible.length() < 400) { score += 8; issues.add("Quase não tem conteúdo"); }
         score = Math.min(score, 89);
-        return new Analysis(score >= 35 ? "ultrapassado" : "ok", score, issues);
+        return new Analysis(score >= 35 ? "ultrapassado" : "ok", score, issues, logo(p));
+    }
+
+    private static final Pattern LINK = Pattern.compile("<link\\b[^>]*>", Pattern.CASE_INSENSITIVE), LOGO_IMG = Pattern.compile("<img\\b[^>]*logo[^>]*>", Pattern.CASE_INSENSITIVE),
+        LOGO_LD = Pattern.compile("\"logo\"\\s*:\\s*(?:\\{[^{}]{0,400}?\"(?:url|contentUrl)\"\\s*:\\s*)?\"(https?:[^\"]{5,500})\"", Pattern.CASE_INSENSITIVE);
+    private static String attr(String tag, String name) {
+        Matcher m = Pattern.compile("(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>\"']+))", Pattern.CASE_INSENSITIVE).matcher(tag);
+        return m.find() ? m.group(1) != null ? m.group(1) : m.group(2) != null ? m.group(2) : m.group(3) : null;
+    }
+    /** Ícone padrão do construtor de sites não é logo da empresa. */
+    private static boolean stock(String u) { return u.toLowerCase(Locale.ROOT).matches(".*(parastorage\\.com/client/pfavico|w-logo-|wp-includes/images|squarespace\\.com/universal/default|/default[-_]?favicon|wix\\.com/favicon|weebly\\.com/favicon).*"); }
+
+    /**
+     * Logo da empresa, tirado do próprio site: o ícone que ela escolheu para o celular (quadrado e nítido), o logo do cabeçalho,
+     * o logo informado ao Google ou, por último, o ícone da aba. Nenhuma imagem é inventada.
+     */
+    static String logo(Page p) {
+        String html = p.html(); String best = null; int top = 0;
+        List<Object[]> all = new ArrayList<>();
+        Matcher l = LINK.matcher(html);
+        while (l.find()) {
+            String rel = attr(l.group(), "rel"), href = attr(l.group(), "href"), sizes = attr(l.group(), "sizes");
+            if (rel == null || href == null || !rel.toLowerCase(Locale.ROOT).contains("icon") || rel.toLowerCase(Locale.ROOT).contains("mask")) continue;
+            Matcher n = Pattern.compile("(\\d{2,4})x").matcher(sizes == null ? "" : sizes.toLowerCase(Locale.ROOT));
+            int px = 0; while (n.find()) px = Math.max(px, Integer.parseInt(n.group(1)));
+            all.add(new Object[]{href, rel.toLowerCase(Locale.ROOT).contains("apple") ? 90 : px >= 96 ? 85 : px >= 48 ? 40 : 30});
+        }
+        Matcher i = LOGO_IMG.matcher(html);
+        for (int k = 0; k < 4 && i.find(); k++) {
+            String tag = i.group(), src = attr(tag, "data-src") != null ? attr(tag, "data-src") : attr(tag, "data-lazy-src") != null ? attr(tag, "data-lazy-src") : attr(tag, "src");
+            // logo de parceiro, bandeira de cartão ou rede social no rodapé não serve
+            if (src != null && !tag.toLowerCase(Locale.ROOT).matches("(?s).*(partner|parceir|cliente|client|visa|master|pagamento|payment|whatsapp|instagram|facebook|google|gov\\.br).*")) all.add(new Object[]{src, 70 - k});
+        }
+        Matcher j = LOGO_LD.matcher(html);
+        if (j.find()) all.add(new Object[]{j.group(1).replace("\\/", "/"), 60});
+        for (Object[] o : all) {
+            String u = abs(p.url(), (String) o[0]);
+            if (u == null || u.length() > 600 || stock(u)) continue;
+            int s = (int) o[1]; String path = u.toLowerCase(Locale.ROOT).replaceAll("[?#].*$", "");
+            if (path.endsWith(".svg")) s -= 25;                  // o app do celular não abre svg nem ico
+            if (path.endsWith(".ico")) s -= 25;
+            if (s > top) { top = s; best = u; }
+        }
+        return best == null ? null : best.replaceFirst("(?i)^http://", "https://");
     }
 
     private static String reason(Exception e) {

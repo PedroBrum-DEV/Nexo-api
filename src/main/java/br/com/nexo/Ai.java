@@ -26,8 +26,18 @@ public interface Ai {
         void usage(long in, long out);
         default int maxTokens() { return 1024; }
         default int rounds() { return 6; }
+        /** Quanto dá para esperar, no total, quando o serviço pede uma pausa. Quem responde na hora espera pouco; a Íris roda em segundo plano. */
+        default long patienceMs() { return 12_000; }
         default String giveUp() { return "Desculpe, não consegui concluir isso agora. A equipe vai continuar com você."; }
     }
+    /** O serviço de IA chegou ao limite. seconds = quanto falta para voltar (0 = não informado). */
+    final class Limit extends RuntimeException {
+        public final long seconds;
+        Limit(long seconds, String why) { super("Limite do serviço de IA atingido (espera de " + seconds + " s): " + why); this.seconds = seconds; }
+    }
+    /** O serviço recusou a chave ou o modelo configurado: tentar de novo não resolve. */
+    final class Refused extends RuntimeException { Refused(int status, String why) { super("O serviço de IA recusou a configuração (" + status + "): " + why); } }
+
     /** Conversa com ferramentas próprias. null = este provedor não faz isso (regras simples). */
     default String work(String system, List<String[]> history, Toolbox tools) throws Exception { return null; }
     /** Pesquisa na internet pelo provedor de IA: devolve um texto com os endereços das fontes. null = não disponível. */
@@ -56,7 +66,11 @@ public interface Ai {
     final class Compat implements Ai {
         private final Config cfg;
         private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
-        Compat(Config cfg) { this.cfg = cfg; }
+        /** Tokens por minuto do plano contratado. O serviço soma a pergunta com o tamanho máximo da resposta: passou disso, recusa na hora (413). */
+        private volatile int perMinute;
+        /** Caracteres por token, corrigido quando o serviço informa a conta dele. */
+        private volatile double chars = 3.1;
+        Compat(Config cfg) { this.cfg = cfg; this.perMinute = cfg.groqTpm(); }
         public String name() { return "Groq (" + cfg.groqModel() + ")"; }
 
         @SuppressWarnings("unchecked")
@@ -77,17 +91,20 @@ public interface Ai {
             for (Map<String, Object> d : tools.defs())
                 defs.add(Map.of("type", "function", "function", Map.of("name", d.get("name"), "description", d.get("description"), "parameters", d.get("input_schema"))));
             String model = image != null ? cfg.groqVisionModel() : cfg.groqModel();
+            long deadline = System.currentTimeMillis() + tools.patienceMs();
             for (int round = 0; round < tools.rounds(); round++) {
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("model", model); body.put("max_tokens", tools.maxTokens()); body.put("temperature", 0.3); body.put("messages", msgs);
                 if (!defs.isEmpty() && image == null) { body.put("tools", defs); body.put("tool_choice", "auto"); }
-                Map<String, Object> out = (Map<String, Object>) Json.parse(post(body));
+                Map<String, Object> out = ask(body, deadline);
                 if (out.get("usage") instanceof Map<?, ?> u) tools.usage(u.get("prompt_tokens") instanceof Number a ? a.longValue() : 0L, u.get("completion_tokens") instanceof Number b ? b.longValue() : 0L);
                 Map<String, Object> msg = (Map<String, Object>) ((Map<String, Object>) ((List<Object>) out.get("choices")).get(0)).get("message");
                 List<Object> calls = msg.get("tool_calls") instanceof List<?> l ? (List<Object>) l : List.of();
                 String text = msg.get("content") instanceof String t ? t : "";
                 if (calls.isEmpty()) return text.strip();
-                msgs.add(msg);
+                Map<String, Object> mine = new LinkedHashMap<>();                 // só o que o serviço aceita de volta (sem o raciocínio, que gastaria o limite)
+                mine.put("role", "assistant"); mine.put("content", text); mine.put("tool_calls", calls);
+                msgs.add(mine);
                 for (Object o : calls) {
                     Map<String, Object> call = (Map<String, Object>) o, fn = (Map<String, Object>) call.get("function");
                     Map<String, Object> args = Map.of();
@@ -104,7 +121,7 @@ public interface Ai {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", cfg.groqModel()); body.put("max_tokens", maxTokens); body.put("temperature", 0.4);
             body.put("messages", List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", user)));
-            Map<String, Object> out = (Map<String, Object>) Json.parse(post(body));
+            Map<String, Object> out = ask(body, System.currentTimeMillis() + 12_000);
             if (out.get("usage") instanceof Map<?, ?> u && usage != null) usage.accept(u.get("prompt_tokens") instanceof Number a ? a.longValue() : 0L, u.get("completion_tokens") instanceof Number b ? b.longValue() : 0L);
             Map<String, Object> msg = (Map<String, Object>) ((Map<String, Object>) ((List<Object>) out.get("choices")).get(0)).get("message");
             return msg.get("content") instanceof String t ? t.strip() : "";
@@ -117,29 +134,97 @@ public interface Ai {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("model", cfg.groqModel()); body.put("max_tokens", 2500); body.put("reasoning_effort", "low"); body.put("tools", List.of(Map.of("type", "browser_search"))); body.put("tool_choice", "required");
             body.put("messages", List.of(Map.of("role", "system", "content", SEARCH), Map.of("role", "user", "content", question)));
-            Map<String, Object> out = (Map<String, Object>) Json.parse(post(body));
+            Map<String, Object> out = ask(body, System.currentTimeMillis() + 12_000);
             if (out.get("usage") instanceof Map<?, ?> u && usage != null) usage.accept(u.get("prompt_tokens") instanceof Number a ? a.longValue() : 0L, u.get("completion_tokens") instanceof Number b ? b.longValue() : 0L);
             Map<String, Object> msg = (Map<String, Object>) ((Map<String, Object>) ((List<Object>) out.get("choices")).get(0)).get("message");
             return msg.get("content") instanceof String t ? t.strip() : null;
         }
 
-        /** Envia; se o limite gratuito estourar (429), espera o tempo que o serviço pedir (até 8 s) e tenta de novo, no máximo 2 vezes. */
-        private String post(Map<String, Object> body) throws Exception {
-            String json = Json.write(body);
-            for (int attempt = 0; ; attempt++) {
+        /** Pergunta ao serviço. Se a resposta foi cortada por falta de espaço, pede de novo com todo o espaço que o plano permite. */
+        @SuppressWarnings("unchecked")
+        private Map<String, Object> ask(Map<String, Object> body, long deadline) throws Exception {
+            if (String.valueOf(body.get("model")).contains("gpt-oss")) body.putIfAbsent("reasoning_effort", "low");
+            int want = ((Number) body.get("max_tokens")).intValue();
+            for (boolean wide = false; ; wide = true) {
+                Map<String, Object> out;
+                try { out = (Map<String, Object>) Json.parse(post(body, wide ? want : Math.min(want, FIRST), deadline)); }
+                catch (Cut e) { if (wide) throw e; continue; }
+                boolean cut = out.get("choices") instanceof List<?> l && !l.isEmpty() && l.get(0) instanceof Map<?, ?> c && "length".equals(c.get("finish_reason"));
+                if (!cut || wide || want <= FIRST) return out;
+            }
+        }
+        /** Tamanho da resposta na primeira tentativa: reservar pouco deixa o resto do minuto livre para as próximas etapas. */
+        private static final int FIRST = 1800;
+        /** A chamada de ferramenta saiu incompleta (faltou espaço ou o modelo errou o formato). */
+        private static final class Cut extends RuntimeException { Cut(String m) { super(m); } }
+
+        /**
+         * Envia respeitando o limite por minuto. 413 (grande demais): corta e tenta de novo. 429: espera o que o serviço pedir, até o prazo;
+         * se a espera for longa, usa o modelo reserva, que tem limite próprio.
+         */
+        private String post(Map<String, Object> body, int max, long deadline) throws Exception {
+            boolean spare = false; int large = 0;
+            for (;;) {
+                String json = fit(body, max);
                 HttpRequest rq = HttpRequest.newBuilder(URI.create(cfg.groqBase().replaceAll("/+$", "") + "/chat/completions")).timeout(Duration.ofSeconds(120))
                     .header("Authorization", "Bearer " + cfg.groqKey()).header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json)).build();
                 HttpResponse<String> res = http.send(rq, HttpResponse.BodyHandlers.ofString());
-                if (res.statusCode() == 429 && attempt < 2) {
-                    long wait = res.headers().firstValue("retry-after").map(v -> { try { return (long) (Double.parseDouble(v) * 1000); } catch (Exception e) { return 2000L; } }).orElse(2000L);
-                    if (wait > 8000) throw new IllegalStateException("Limite do serviço de IA atingido (espera de " + wait / 1000 + " s).");
+                int st = res.statusCode();
+                if (st < 300) return res.body();
+                String why = res.body() == null ? "" : res.body().length() > 400 ? res.body().substring(0, 400) : res.body();
+                if (st == 413 && large++ < 2) {
+                    Matcher m = Pattern.compile("Limit (\\d+), Requested (\\d+)").matcher(why);
+                    if (m.find()) {
+                        perMinute = Integer.parseInt(m.group(1));
+                        int real = Integer.parseInt(m.group(2)) - ((Number) body.get("max_tokens")).intValue();
+                        if (real > 0) chars = Math.max(1.2, Math.min(chars, (double) json.length() / real));
+                    } else perMinute = perMinute > 0 ? perMinute * 2 / 3 : 6000;
+                    continue;
+                }
+                if (st == 429 || st == 413) {
+                    long wait = res.headers().firstValue("retry-after").map(v -> { try { return (long) (Double.parseDouble(v) * 1000); } catch (NumberFormatException e) { return 2000L; } }).orElse(2000L);
+                    String other = cfg.groqSpareModel();
+                    boolean fits = st == 429 && System.currentTimeMillis() + wait < deadline;
+                    if ((wait > 10_000 || !fits) && !spare && !other.isEmpty() && cfg.groqModel().equals(body.get("model"))) { spare = true; body.put("model", other); continue; }
+                    if (!fits) throw new Limit(wait / 1000, why);
                     Thread.sleep(Math.max(wait, 500));
                     continue;
                 }
-                if (res.statusCode() >= 300) throw new IllegalStateException("O serviço de IA respondeu " + res.statusCode() + ": " + res.body());
-                return res.body();
+                if (st == 400 && why.contains("tool_use_failed")) throw new Cut("O serviço de IA montou uma ação incompleta: " + why);
+                if (st == 401 || st == 403 || st == 404) throw new Refused(st, why);
+                throw new IllegalStateException("O serviço de IA respondeu " + st + ": " + why);
             }
         }
+
+        /** Faz a pergunta caber no limite por minuto: corta primeiro os textos mais longos já lidos e depois as mensagens antigas; o que sobra vai para a resposta. */
+        @SuppressWarnings("unchecked")
+        private String fit(Map<String, Object> body, int max) {
+            body.put("max_tokens", max);
+            if (perMinute <= 0) return Json.write(body);
+            List<Object> msgs = new ArrayList<>((List<Object>) body.get("messages"));
+            int least = Math.min(max, 900);
+            for (int i = 0; i < 60; i++) {
+                int room = perMinute - 150 - (int) (Json.write(body).length() / chars);
+                if (room >= least) { body.put("max_tokens", Math.min(max, room)); return Json.write(body); }
+                int at = -1, size = 0;
+                for (int k = 1; k < msgs.size(); k++) {
+                    Map<String, Object> m = (Map<String, Object>) msgs.get(k);
+                    if (!(m.get("content") instanceof String s)) continue;
+                    boolean tool = "tool".equals(m.get("role")), last = k == msgs.size() - 1;
+                    if (s.length() <= (tool || last ? 900 : 300)) continue;
+                    int weight = tool ? s.length() * 2 : last ? s.length() / 4 : s.length();
+                    if (weight > size) { size = weight; at = k; }
+                }
+                if (at < 0) break;
+                Map<String, Object> m = new LinkedHashMap<>((Map<String, Object>) msgs.get(at));
+                String s = ((String) m.get("content")).replace(CUT, "");
+                m.put("content", s.substring(0, Math.max(250, s.length() * 3 / 4)) + CUT);
+                msgs.set(at, m); body.put("messages", msgs);
+            }
+            body.put("max_tokens", least);
+            return Json.write(body);
+        }
+        private static final String CUT = "\n[texto cortado aqui por tamanho]";
     }
 
     final class Claude implements Ai {

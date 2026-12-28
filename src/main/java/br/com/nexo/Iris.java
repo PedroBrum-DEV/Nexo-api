@@ -26,6 +26,9 @@ public final class Iris {
     private final App app;
     private final Db db;
     private final Map<String, Long> working = new ConcurrentHashMap<>();      // conversa -> início da resposta em andamento
+    private final Map<String, String> step = new ConcurrentHashMap<>();       // conversa -> o que está fazendo agora (aparece no lugar de "digitando")
+    private static final Map<String, String> STEPS = Map.ofEntries(Map.entry("list_companies", "olhando as empresas do Radar"), Map.entry("company_data", "lendo os dados da empresa"), Map.entry("research_site", "lendo o site da empresa"), Map.entry("cnpj_data", "consultando o CNPJ"), Map.entry("web_search", "pesquisando na internet"),
+        Map.entry("save_approach", "gravando a mensagem"), Map.entry("list_documents", "procurando o documento"), Map.entry("read_document", "lendo o documento"), Map.entry("create_document", "escrevendo o documento"), Map.entry("copy_document", "adaptando o documento"), Map.entry("edit_document", "mudando o documento"), Map.entry("schedule_meeting", "marcando a reunião"));
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
 
     public Iris(App app) { this.app = app; this.db = app.db; }
@@ -64,7 +67,7 @@ public final class Iris {
         return db.read(() -> {
             IrisChat ch = db.s().irisChats.get(id); Long at = working.get(id);
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("companyId", company); m.put("company", name(company)); m.put("msgs", ch == null ? List.of() : ch.msgs); m.put("working", at != null && System.currentTimeMillis() - at < 240_000);
+            m.put("companyId", company); m.put("company", name(company)); Prospect p = company == null ? null : db.s().prospects.get(company); m.put("logo", p == null ? null : RadarApi.logo(p)); m.put("msgs", ch == null ? List.of() : ch.msgs); m.put("working", at != null && System.currentTimeMillis() - at < 240_000); m.put("step", step.get(id));
             User u = db.s().users.get(owner);
             m.put("used", app.plans.irisUsed(u)); m.put("limit", app.plans.of(u).irisPerMonth()); m.put("ai", hasAi());
             return m;
@@ -74,7 +77,8 @@ public final class Iris {
         c.json(200, db.read(() -> db.s().irisChats.values().stream().filter(x -> x.owner.equals(c.user.document) && !x.msgs.isEmpty()).sorted(Comparator.comparingLong((IrisChat x) -> x.updatedAt).reversed()).limit(60).map(x -> {
             Map<String, Object> m = new LinkedHashMap<>();
             String last = x.msgs.get(x.msgs.size() - 1).text;
-            m.put("companyId", x.prospectId); m.put("company", name(x.prospectId)); m.put("last", last.length() > 90 ? last.substring(0, 90) + "…" : last); m.put("updatedAt", x.updatedAt);
+            m.put("companyId", x.prospectId); m.put("company", name(x.prospectId)); Prospect p = x.prospectId == null ? null : db.s().prospects.get(x.prospectId); m.put("logo", p == null ? null : RadarApi.logo(p));
+            m.put("who", x.msgs.get(x.msgs.size() - 1).w); Long at = working.get(x.id); m.put("working", at != null && System.currentTimeMillis() - at < 240_000); m.put("last", last.length() > 90 ? last.substring(0, 90) + "…" : last); m.put("updatedAt", x.updatedAt);
             return m;
         }).toList()));
     }
@@ -139,6 +143,9 @@ public final class Iris {
             IrisChat ch = db.s().irisChats.computeIfAbsent(id, k -> { IrisChat x = new IrisChat(); x.id = k; x.owner = owner; x.prospectId = company; return x; });
             IrisMsg m = new IrisMsg(now, "u", text.strip());
             for (String f : files) { IrisDoc d = db.s().irisDocs.get(f); m.links.add(new IrisLink("doc", d.id, d.title)); }
+            // tentar de novo: a pergunta que falhou não fica repetida
+            int n = ch.msgs.size();
+            if (n > 1 && ch.msgs.get(n - 1).failed && ch.msgs.get(n - 2).w.equals("u") && ch.msgs.get(n - 2).text.equals(m.text)) { if (m.links.isEmpty()) m.links = ch.msgs.get(n - 2).links; ch.msgs.subList(n - 2, n).clear(); }
             ch.msgs.add(m); if (ch.msgs.size() > 200) ch.msgs.subList(0, ch.msgs.size() - 200).clear();
             ch.updatedAt = now;
         });
@@ -149,13 +156,14 @@ public final class Iris {
 
     private void answer(String owner, String company, String id) {
         Box box = new Box(owner, company);
-        String out;
+        String out; boolean failed = true;
         try {
             String sys = system(owner, company);
             List<String[]> h = new ArrayList<>();
             db.read(() -> {
                 List<IrisMsg> l = db.s().irisChats.get(id).msgs;
                 for (IrisMsg m : l.subList(Math.max(0, l.size() - 16), l.size())) {
+                    if (m.failed) continue;
                     String role = m.w.equals("u") ? "user" : "assistant", t = m.text;
                     if (!m.links.isEmpty()) t += "\n[" + (role.equals("user") ? "Anexos" : "Feito") + ": " + String.join("; ", m.links.stream().map(x -> x.type + " " + x.id + " \"" + x.label + "\"").toList()) + "]";
                     if (h.isEmpty() && role.equals("assistant")) continue;
@@ -164,13 +172,15 @@ public final class Iris {
                 return null;
             });
             out = app.gate.run(owner, () -> app.ai.work(sys, h, box));
-            app.budget.countReply(owner);
+            app.budget.countReply(owner); failed = false;
             if (out == null || out.isBlank()) out = box.links.isEmpty() ? "Não consegui concluir. Pode pedir de outro jeito?" : "Pronto.";
         } catch (AiGate.Busy e) { out = "Estou com muitos pedidos agora. Tente de novo em um minuto."; }
+        catch (Ai.Limit e) { System.err.println("[iris] " + e.getMessage()); out = (e.seconds > 3600 ? "O serviço de IA chegou ao limite de hoje. Volto a responder em cerca de " + Math.round(e.seconds / 3600.0) + " h." : "O serviço de IA está no limite deste momento. Tente de novo em " + Math.max(1, Math.round(e.seconds / 60.0)) + " min.") + (box.links.isEmpty() ? "" : " O que já ficou pronto está abaixo."); }
+        catch (Ai.Refused e) { System.err.println("[iris] " + e.getMessage()); out = "O serviço de IA recusou a configuração do servidor. Confira a chave e o modelo da IA no Render."; }
         catch (Exception e) { System.err.println("[iris] " + e); out = "Tive um problema para responder agora. Tente de novo em instantes." + (box.links.isEmpty() ? "" : " O que já ficou pronto está abaixo."); }
-        IrisMsg m = new IrisMsg(System.currentTimeMillis(), "i", out.strip()); m.links = box.links;
+        IrisMsg m = new IrisMsg(System.currentTimeMillis(), "i", out.strip()); m.links = box.links; m.failed = failed;
         db.tx(() -> { IrisChat ch = db.s().irisChats.get(id); if (ch != null) { ch.msgs.add(m); ch.updatedAt = m.at; } });
-        working.remove(id);
+        working.remove(id); step.remove(id);
     }
 
     private String system(String owner, String company) {
@@ -209,6 +219,7 @@ public final class Iris {
         int searches;
         Box(String owner, String current) { this.owner = owner; this.current = current; }
         public int maxTokens() { return 8000; }
+        public long patienceMs() { return 150_000; }
         public int rounds() { return 12; }
         public String giveUp() { return "Fiz parte do pedido, mas ele ficou grande demais para uma resposta só. Peça uma etapa por vez."; }
         public void usage(long in, long out) { app.budget.record(owner, in, out); }
@@ -246,6 +257,7 @@ public final class Iris {
         private void link(String type, String id, String label) { links.removeIf(l -> l.type.equals(type) && l.id.equals(id)); links.add(new IrisLink(type, id, label)); }
 
         public String run(String name, Map<String, Object> a) {
+            step.put(key(owner, current), STEPS.getOrDefault(name, "trabalhando"));
             try {
                 return switch (name) {
                     case "list_companies" -> list(str(a, "query"));

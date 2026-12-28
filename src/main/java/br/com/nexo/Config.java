@@ -32,6 +32,10 @@ public final class Config {
     public String aiProvider() { return str("AI_PROVIDER", "").toLowerCase(); }
     public String groqKey() { return str("GROQ_API_KEY", ""); }
     public String groqModel() { return str("GROQ_MODEL", "llama-3.3-70b-versatile"); }
+    /** Limite de tokens por minuto do plano da Groq (gratuito: 8000). Em plano pago, aumente. 0 = sem limite. */
+    public int groqTpm() { return Integer.parseInt(str("GROQ_TPM", "8000")); }
+    /** Modelo usado quando o principal chega ao limite (cada modelo tem o seu). "nenhum" desliga. */
+    public String groqSpareModel() { String m = str("GROQ_SPARE_MODEL", groqModel().endsWith("gpt-oss-120b") ? "openai/gpt-oss-20b" : ""); return m.equals("nenhum") ? "" : m; }
     public String groqVisionModel() { return str("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct"); }
     public String groqBase() { return str("GROQ_BASE_URL", "https://api.groq.com/openai/v1"); }
     public String anthropicKey() { return str("ANTHROPIC_API_KEY", ""); }
