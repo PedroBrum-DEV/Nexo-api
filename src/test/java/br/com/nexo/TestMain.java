@@ -59,7 +59,7 @@ public class TestMain {
         return http.send(b.GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    static Map<String, String> envOf(String... kv) { Map<String, String> m = new HashMap<>(); m.put("DEFAULT_PLAN", "empresa"); for (int i = 0; i + 1 < kv.length; i += 2) m.put(kv[i], kv[i + 1]); return m; }
+    static Map<String, String> envOf(String... kv) { Map<String, String> m = new HashMap<>(); m.put("DEFAULT_PLAN", "empresa"); for (int i = 0; i + 1 < kv.length; i += 2) m.put(kv[i], kv[i + 1]); m.putIfAbsent("SIGNUP_PLAN", m.get("DEFAULT_PLAN")); return m; }
 
     /** Cria conta, agente de suporte já conectado e ativo no servidor atual; devolve { token, agentId }. */
     static String[] quickAgent(String email, int seed) throws Exception {

@@ -46,7 +46,8 @@ public final class SupabaseStore {
         opt("prospects", "id", "id,owner,search_id,place_id,name,nicho,cidade,bairro,address,phone,whatsapp,website,maps_url,primary_type,hours,rating,reviews,in_bairro,site_status,site_score,site_issues,photos,photos_at,summary,headline,subheadline,about,logo,color,instagram,facebook,email,services,highlights,researched_at,slug,message,status,agent_id,conv_id,notes,error,created_at,updated_at,sent_at,replied_at,deal,fit", "id.asc"),
         opt("iris_chats", "id", "id,owner,prospect_id,msgs,updated_at", "id.asc"),
         opt("iris_docs", "id", "id,owner,prospect_id,source_id,title,kind,content,file,changes,at,updated_at", "id.asc"),
-        opt("meetings", "id", "id,owner,prospect_id,title,place,notes,status,start_at,dur_min,created_at,updated_at", "id.asc"));
+        opt("meetings", "id", "id,owner,prospect_id,title,place,notes,status,start_at,dur_min,created_at,updated_at", "id.asc"),
+        opt("google_links", "owner", "owner,email,token,broken,at", "owner.asc"));
     /** Colunas de migrações novas: se ainda não existem no projeto, a linha é gravada sem elas (e o aviso sai uma vez). */
     private static final Map<String, String> NEW_COLS = Map.of("prospects.fit", "004_radar_pedido.sql");
     private final Set<String> dropped = Collections.synchronizedSet(new HashSet<>());
@@ -126,7 +127,7 @@ public final class SupabaseStore {
             case "requests" -> s.requests.values(); case "appts" -> s.appts.values(); case "leads" -> s.leads.values(); case "docs" -> s.docs.values();
             case "notifications" -> s.notifications; case "wa_seen" -> s.seen;
             case "radar" -> s.radar.values(); case "prospects" -> s.prospects.values(); case "radar_usage" -> s.googleUsage.values();
-            case "iris_chats" -> s.irisChats.values(); case "iris_docs" -> s.irisDocs.values(); case "meetings" -> s.meetings.values();
+            case "iris_chats" -> s.irisChats.values(); case "iris_docs" -> s.irisDocs.values(); case "meetings" -> s.meetings.values(); case "google_links" -> s.googleLinks.values();
             default -> throw new IllegalArgumentException(table);
         };
     }
@@ -170,7 +171,7 @@ public final class SupabaseStore {
             catch (IllegalStateException e) {
                 if (!t.optional() || !e.getMessage().contains(" 404 ")) throw e;
                 missing.add(t.name());
-                onError.accept("[banco] a tabela " + t.name() + " não existe no Supabase: rode db/supabase/" + (t.name().startsWith("iris") || t.name().equals("meetings") ? "005_iris_agenda.sql" : "002_radar.sql") + ". Até lá, esses dados ficam só na memória e somem ao reiniciar.");
+                onError.accept("[banco] a tabela " + t.name() + " não existe no Supabase: rode db/supabase/" + (t.name().startsWith("iris") || t.name().equals("meetings") ? "005_iris_agenda.sql" : t.name().equals("google_links") ? "006_google_agenda.sql" : "002_radar.sql") + ". Até lá, esses dados ficam só na memória e somem ao reiniciar.");
                 continue;
             }
             switch (t.name()) {
@@ -191,6 +192,7 @@ public final class SupabaseStore {
                 case "iris_chats" -> rows.forEach(r -> { IrisChat x = entity(t, r, IrisChat.class); s.irisChats.put(x.id, x); });
                 case "iris_docs" -> rows.forEach(r -> { IrisDoc x = entity(t, r, IrisDoc.class); s.irisDocs.put(x.id, x); });
                 case "meetings" -> rows.forEach(r -> { Meeting x = entity(t, r, Meeting.class); s.meetings.put(x.id, x); });
+                case "google_links" -> rows.forEach(r -> { GoogleLink x = entity(t, r, GoogleLink.class); s.googleLinks.put(x.owner, x); });
                 case "radar_usage" -> rows.forEach(r -> { UsageRow x = entity(t, r, UsageRow.class); s.googleUsage.put(x.key, x); });
                 default -> { }
             }

@@ -139,7 +139,7 @@ public final class Iris {
         Long busy = working.get(id);
         if (busy != null && now - busy < 240_000) throw conflict("A Íris ainda está respondendo.");
         db.tx(() -> {
-            app.plans.checkIris(c.user);
+            app.plans.checkIris(c.user, (int) working.entrySet().stream().filter(w -> w.getKey().startsWith(owner + "|") && now - w.getValue() < 240_000).count());
             IrisChat ch = db.s().irisChats.computeIfAbsent(id, k -> { IrisChat x = new IrisChat(); x.id = k; x.owner = owner; x.prospectId = company; return x; });
             IrisMsg m = new IrisMsg(now, "u", text.strip());
             for (String f : files) { IrisDoc d = db.s().irisDocs.get(f); m.links.add(new IrisLink("doc", d.id, d.title)); }

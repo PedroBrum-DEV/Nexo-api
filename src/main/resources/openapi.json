@@ -2680,12 +2680,146 @@
     ]
    }
   },
+  "/api/agenda": {
+   "get": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Reuniões do Nexo e eventos do Google Agenda no período",
+    "responses": {
+     "200": {
+      "description": "{ meetings, events, google }"
+     },
+     "400": {
+      "description": "período inválido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "AAAA-MM-DD",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/google/connect": {
+   "post": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Começa a ligação com o Google Agenda da conta",
+    "responses": {
+     "200": {
+      "description": "{ url } da permissão do Google"
+     },
+     "503": {
+      "description": "Google não configurado no servidor"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/google/finish": {
+   "post": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Termina a ligação com o código devolvido pelo Google",
+    "responses": {
+     "200": {
+      "description": "situação da ligação"
+     },
+     "400": {
+      "description": "código inválido ou vencido"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "code": {
+          "type": "string"
+         },
+         "state": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "code",
+         "state"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/google": {
+   "delete": {
+    "tags": [
+     "Agenda"
+    ],
+    "summary": "Desliga o Google Agenda da conta",
+    "responses": {
+     "204": {
+      "description": "desligado"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
   "/api/plans": {
    "get": {
     "tags": [
      "Planos"
     ],
-    "summary": "Catálogo de planos (preço em centavos, limites e recursos)",
+    "summary": "Catálogo de planos (preço em centavos e limites). O primeiro é o Free; 0 em contactsPerDay, irisPerMonth ou searchesPerMonth = sem limite",
     "responses": {
      "200": {
       "description": "lista de planos"
@@ -2698,7 +2832,7 @@
     "tags": [
      "Planos"
     ],
-    "summary": "Plano atual da conta e uso do mês (agentes, conversas, percentual, status ok|warning|over)",
+    "summary": "Plano da conta: uso de cada limite em porcentagem e quando volta (usage), assinatura (subscription), upgrade em aberto (pending) e como subir (changeMode: checkout | self | admin)",
     "responses": {
      "200": {
       "description": "plano e uso"
@@ -2717,7 +2851,7 @@
     "tags": [
      "Planos"
     ],
-    "summary": "Troca de plano. Reduzir é sempre permitido se o uso couber; subir exige PLAN_CHANGE_MODE=self, senão fale com a equipe",
+    "summary": "Muda para um plano menor (ou cancela, com plan=free). Com assinatura paga, vale no fim do período; escolher o próprio plano desfaz. Subir exige pagamento, ou PLAN_CHANGE_MODE=self sem cobrança ligada",
     "responses": {
      "200": {
       "description": "plano e uso"
@@ -2726,10 +2860,13 @@
       "description": "plano desconhecido"
      },
      "403": {
-      "description": "subir de plano exige a equipe"
+      "description": "subir de plano exige pagamento ou a equipe"
      },
      "409": {
-      "description": "mesmo plano ou agentes demais para o plano novo"
+      "description": "mesmo plano, assinatura já cancelada ou agentes demais"
+     },
+     "502": {
+      "description": "serviço de pagamento fora do ar"
      },
      "401": {
       "description": "sessão expirada"
@@ -2760,6 +2897,139 @@
     ]
    }
   },
+  "/api/plan/checkout": {
+   "post": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Sobe de plano: cria a assinatura no Asaas e devolve a fatura em pending.url (Pix, boleto ou cartão). Sem BILLING_ASAAS_KEY, guarda o pedido e avisa a equipe",
+    "responses": {
+     "200": {
+      "description": "plano e uso, com pending"
+     },
+     "400": {
+      "description": "plano sem preço ou documento inválido (code: document)"
+     },
+     "409": {
+      "description": "mesmo plano, plano menor ou anual para mensal"
+     },
+     "502": {
+      "description": "serviço de pagamento fora do ar"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "plan": {
+          "type": "string",
+          "description": "id do plano"
+         },
+         "billing": {
+          "type": "string",
+          "description": "mensal ou anual"
+         },
+         "document": {
+          "type": "string",
+          "description": "CPF ou CNPJ; obrigatório para conta criada só com e-mail"
+         }
+        },
+        "required": [
+         "plan"
+        ]
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   },
+   "delete": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Desiste do upgrade que ainda não foi pago",
+    "responses": {
+     "200": {
+      "description": "plano e uso"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/plan/sync": {
+   "post": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Confere os pagamentos no Asaas agora (no máximo uma vez a cada 10 s)",
+    "responses": {
+     "200": {
+      "description": "plano e uso"
+     },
+     "401": {
+      "description": "sessão expirada"
+     }
+    },
+    "security": [
+     {
+      "bearer": []
+     }
+    ]
+   }
+  },
+  "/api/webhooks/plan": {
+   "post": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Webhook do Asaas para os planos (cabeçalho asaas-access-token = BILLING_WEBHOOK_TOKEN)",
+    "responses": {
+     "200": {
+      "description": "recebido"
+     },
+     "401": {
+      "description": "token errado"
+     },
+     "502": {
+      "description": "Asaas fora do ar; ele tenta de novo"
+     }
+    },
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "event": {
+          "type": "string",
+          "description": "PAYMENT_* ou SUBSCRIPTION_*"
+         }
+        },
+        "required": [
+         "event"
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
   "/api/admin/plan": {
    "post": {
     "tags": [
@@ -2774,7 +3044,7 @@
       "description": "desligado, token errado ou conta inexistente"
      },
      "409": {
-      "description": "mesmo plano ou agentes demais"
+      "description": "mesmo plano, agentes demais ou assinatura ativa no Asaas"
      }
     },
     "requestBody": {
@@ -2787,17 +3057,40 @@
           "type": "string",
           "description": "CPF/CNPJ da conta"
          },
+         "email": {
+          "type": "string",
+          "description": "ou o e-mail da conta"
+         },
          "plan": {
           "type": "string",
           "description": "id do plano"
+         },
+         "months": {
+          "type": "integer",
+          "description": "meses pagos (1 a 36); vazio = sem prazo"
          }
         },
         "required": [
-         "document",
          "plan"
         ]
        }
       }
+     }
+    }
+   }
+  },
+  "/api/admin/plan-requests": {
+   "get": {
+    "tags": [
+     "Planos"
+    ],
+    "summary": "Pedidos de upgrade esperando a equipe (mesmo cabeçalho)",
+    "responses": {
+     "200": {
+      "description": "lista"
+     },
+     "404": {
+      "description": "desligado ou token errado"
      }
     }
    }

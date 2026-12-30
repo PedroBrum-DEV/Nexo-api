@@ -22,7 +22,9 @@ public final class Http {
 
     public static final class ApiException extends RuntimeException {
         public final int status;
-        public ApiException(int status, String message) { super(message); this.status = status; }
+        public final String code;                               // para o app reagir sem ler o texto (ex.: plan_limit)
+        public ApiException(int status, String message) { this(status, message, null); }
+        public ApiException(int status, String message, String code) { super(message); this.status = status; this.code = code; }
     }
     public static ApiException bad(String m) { return new ApiException(400, m); }
     public static ApiException notFound(String m) { return new ApiException(404, m); }
@@ -190,7 +192,7 @@ public final class Http {
             } catch (ApiException e) {
                 status = e.status;
                 if (e.status == 429) ex.getResponseHeaders().set("Retry-After", "60");
-                c.json(e.status, Map.of("error", e.getMessage()));
+                c.json(e.status, e.code == null ? Map.of("error", e.getMessage()) : Map.of("error", e.getMessage(), "code", e.code));
             } catch (Exception e) {
                 failure = e;
                 System.err.println("[erro " + reqId + "] " + c.method + " " + c.path + ": " + e);

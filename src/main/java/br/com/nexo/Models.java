@@ -31,20 +31,29 @@ public final class Models {
         public String hookLast;            // resultado da última entrega (ex.: "200" ou "falhou: ...")
         public long hookLastAt;
         public Usage usage = new Usage();
-        public String plan;                // id do plano; null = plano padrão
+        public String plan;                // id do plano; null = conta antiga, segue o DEFAULT_PLAN
         public long planSince;
         public List<PlanEvent> planHistory = new ArrayList<>();
         public PlanAlerts planAlerts = new PlanAlerts();
     }
 
     public static class PlanEvent { public long at; public String from, to, by; }
-    /** Avisos de conversas já enviados neste mês (para não repetir). */
-    public static class PlanAlerts { public String month; public boolean warned, over; }
+    /** Situação do plano (coluna plan_alerts): avisos já enviados no mês, assinatura em vigor e o upgrade que espera pagamento ou resposta da equipe. */
+    public static class PlanAlerts { public String month; public boolean warned, over; public PlanSub sub, pending; public int intro; }   // intro = mensalidades já pagas (o preço de entrada vale só para as primeiras)
+    /** Assinatura de um plano pago. id null = combinada com a equipe (sem cobrança automática). */
+    public static class PlanSub {
+        public String id, customer, plan, billing, payUrl;      // id e cliente no Asaas; billing: mensal | anual; payUrl: fatura em aberto
+        public String next;                                     // plano menor que passa a valer no próximo pagamento
+        public long at, until, cents;                           // criada em; paga até; valor de cada renovação
+        public long firstCents, cycleCents;                     // primeira cobrança, já com o desconto do plano anterior; valor cheio do ciclo atual
+        public boolean cancelled, late;                         // não renova (vale até o fim do período pago); renovação vencida
+        public List<String> payments = new ArrayList<>();       // cobranças já contadas (o webhook pode repetir)
+    }
 
     public static class Notify { public boolean email = true, push = true; }
 
     /** Consumo de IA do mês corrente (tokens), para limite e custo. */
-    public static class Usage { public String month; public long inTokens, outTokens; public int replies; public boolean warned, blocked; }
+    public static class Usage { public String month; public long inTokens, outTokens; public int replies, searches; public boolean warned, blocked; }
 
     public static class Notif {
         public String id, owner, type, title, text, ref;
@@ -151,6 +160,8 @@ public final class Models {
     /** kind: modelo (arquivo enviado, nunca alterado) | documento. file = .docx em base64, quando o original é Word. */
     public static class IrisDoc { public String id, owner, prospectId, sourceId, title, kind, content, file; public List<String> changes = new ArrayList<>(); public long at, updatedAt; }
     /** Reunião marcada pelo usuário ou pela Íris. */
+    /** Google Agenda conectado pela pessoa. token = acesso contínuo, criptografado. */
+    public static class GoogleLink { public String owner, email, token; public boolean broken; public long at; }
     public static class Meeting { public String id, owner, prospectId, title, place, notes, status = "marcada"; public long startAt, createdAt, updatedAt; public int durMin = 60;
         Meeting copy() { Meeting m = new Meeting(); m.id = id; m.owner = owner; m.prospectId = prospectId; m.title = title; m.place = place; m.notes = notes; m.status = status; m.startAt = startAt; m.createdAt = createdAt; m.updatedAt = updatedAt; m.durMin = durMin; return m; } }
 

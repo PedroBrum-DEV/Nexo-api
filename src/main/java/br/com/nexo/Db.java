@@ -39,6 +39,7 @@ public final class Db {
         public Map<String, IrisChat> irisChats = new LinkedHashMap<>();
         public Map<String, IrisDoc> irisDocs = new LinkedHashMap<>();
         public Map<String, Meeting> meetings = new LinkedHashMap<>();
+        public Map<String, GoogleLink> googleLinks = new LinkedHashMap<>();  // por documento (dono)
         public Map<String, UsageRow> googleUsage = new LinkedHashMap<>();    // chamadas ao Google Places por mês e tipo
     }
 

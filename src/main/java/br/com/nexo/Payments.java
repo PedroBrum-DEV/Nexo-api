@@ -74,22 +74,21 @@ final class Payments {
     record Charge(String id, String link, String code, String line) {}
 
     static final class Asaas {
-        private final Config cfg;
+        private final String key, url;
         private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-        Asaas(Config cfg) { this.cfg = cfg; }
+        Asaas(String key, String url) { this.key = key; this.url = url; }
 
-        boolean on() { return !cfg.asaasKey().isEmpty(); }
-        boolean sandbox() { return cfg.asaasKey().startsWith("$aact_hmlg_"); }
+        boolean on() { return !key.isEmpty(); }
+        boolean sandbox() { return key.startsWith("$aact_hmlg_"); }
         private String base() {
-            String b = cfg.asaasBase();
-            if (!b.isEmpty()) return b.replaceAll("/+$", "");
+            if (!url.isEmpty()) return url.replaceAll("/+$", "");
             return sandbox() ? "https://api-sandbox.asaas.com/v3" : "https://api.asaas.com/v3";
         }
 
         @SuppressWarnings("unchecked")
         private Map<String, Object> call(String method, String path, Object body) throws Exception {
             HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(base() + path)).timeout(Duration.ofSeconds(25))
-                .header("access_token", cfg.asaasKey()).header("User-Agent", "Nexo/1.0").header("Content-Type", "application/json");
+                .header("access_token", key).header("User-Agent", "Nexo/1.0").header("Content-Type", "application/json");
             rb = body == null ? rb.method(method, HttpRequest.BodyPublishers.noBody()) : rb.method(method, HttpRequest.BodyPublishers.ofString(Json.write(body)));
             HttpResponse<String> r = http.send(rb.build(), HttpResponse.BodyHandlers.ofString());
             Object o = r.body() == null || r.body().isBlank() ? Map.of() : Json.parse(r.body());
@@ -101,14 +100,44 @@ final class Payments {
         }
 
         @SuppressWarnings("unchecked")
-        String customer(String name, String doc, String email, String ref) throws Exception {
+        String customer(String name, String doc, String email, String ref) throws Exception { return customer(name, doc, email, ref, false); }
+        /** notify = o Asaas avisa o cliente das cobranças (usado na assinatura, que renova sozinha). */
+        String customer(String name, String doc, String email, String ref, boolean notify) throws Exception {
             Map<String, Object> found = call("GET", "/customers?cpfCnpj=" + URLEncoder.encode(doc, StandardCharsets.UTF_8), null);
             if (found.get("data") instanceof List<?> l && !l.isEmpty() && l.get(0) instanceof Map<?, ?> c && c.get("id") instanceof String id) return id;
             Map<String, Object> b = new LinkedHashMap<>();
-            b.put("name", name); b.put("cpfCnpj", doc); b.put("externalReference", ref); b.put("notificationDisabled", true);
+            b.put("name", name); b.put("cpfCnpj", doc); b.put("externalReference", ref); b.put("notificationDisabled", !notify);
             if (email != null) b.put("email", email);
             return (String) call("POST", "/customers", b).get("id");
         }
+
+        // -------------------------------------------------------- assinatura (planos do Nexo)
+        /** Cobrança de uma assinatura: a fatura (invoiceUrl) deixa a pessoa escolher Pix, boleto ou cartão. */
+        record Bill(String id, String status, String subscription, LocalDate due, long cents, String url) {
+            boolean paid() { return status != null && (status.equals("CONFIRMED") || status.equals("RECEIVED") || status.equals("RECEIVED_IN_CASH")); }
+        }
+        private static Bill bill(Map<?, ?> p) {
+            return new Bill((String) p.get("id"), (String) p.get("status"), p.get("subscription") instanceof String s ? s : null, p.get("dueDate") instanceof String d ? LocalDate.parse(d.substring(0, 10)) : null,
+                p.get("value") instanceof Number n ? Math.round(n.doubleValue() * 100) : 0, p.get("invoiceUrl") instanceof String u ? u : null);
+        }
+        String subscribe(String customer, long cents, boolean yearly, LocalDate first, String description, String ref) throws Exception {
+            Map<String, Object> b = new LinkedHashMap<>();
+            b.put("customer", customer); b.put("billingType", "UNDEFINED"); b.put("value", cents / 100.0); b.put("nextDueDate", first.toString());
+            b.put("cycle", yearly ? "YEARLY" : "MONTHLY"); b.put("description", description); b.put("externalReference", ref);
+            return (String) call("POST", "/subscriptions", b).get("id");
+        }
+        List<Bill> bills(String subscription) throws Exception {
+            List<Bill> out = new ArrayList<>();
+            if (call("GET", "/subscriptions/" + subscription + "/payments", null).get("data") instanceof List<?> l) for (Object o : l) if (o instanceof Map<?, ?> p) out.add(bill(p));
+            return out;
+        }
+        /** Primeira cobrança em aberto da assinatura. */
+        Bill openBill(String subscription) throws Exception { for (Bill b : bills(subscription)) if (!b.paid()) return b; return null; }
+        Bill bill(String id) throws Exception { return bill(call("GET", "/payments/" + URLEncoder.encode(id, StandardCharsets.UTF_8), null)); }
+        void billValue(Bill b, long cents) throws Exception { call("PUT", "/payments/" + b.id(), Map.of("billingType", "UNDEFINED", "value", cents / 100.0, "dueDate", b.due().toString())); }
+        /** Valor novo, também nas cobranças que já foram geradas e ainda não foram pagas. */
+        void subscriptionValue(String id, long cents) throws Exception { call("PUT", "/subscriptions/" + id, Map.of("value", cents / 100.0, "updatePendingPayments", true)); }
+        void unsubscribe(String id) throws Exception { call("DELETE", "/subscriptions/" + id, null); }
 
         Charge create(String customer, String method, long cents, String description, String ref) throws Exception {
             boolean boleto = method.equals("boleto");

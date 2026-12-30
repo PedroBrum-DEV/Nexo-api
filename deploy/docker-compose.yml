@@ -28,7 +28,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET (32+ caracteres)}
       DATA_KEY: ${DATA_KEY:?defina DATA_KEY (16+ caracteres) para criptografar o banco}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      SIGNUP_PLAN: ${SIGNUP_PLAN:-free}
       DEFAULT_PLAN: ${DEFAULT_PLAN:-basico}
+      BILLING_ASAAS_KEY: ${BILLING_ASAAS_KEY:-}
+      BILLING_WEBHOOK_TOKEN: ${BILLING_WEBHOOK_TOKEN:-}
+      BILLING_EMAIL: ${BILLING_EMAIL:-}
       PLAN_CHANGE_MODE: ${PLAN_CHANGE_MODE:-admin}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       AI_PROVIDER: ${AI_PROVIDER:-}

@@ -17,6 +17,7 @@ public final class App {
     public final Metrics metrics = new Metrics();
     public final Budget budget;
     public final Plans plans;
+    public final Billing billing;
     public final AiGate gate;
     public final Ai ai;
     public final Chat chat;
@@ -27,6 +28,7 @@ public final class App {
     public final Scheduler scheduler;
     public final RadarApi radar;
     public final AgendaApi agenda;
+    public final GoogleCal google;
     public final Iris iris;
     public final ZoneId zone;
     private Http.Server server;
@@ -49,6 +51,7 @@ public final class App {
         this.ai = Ai.create(cfg);
         this.budget = new Budget(this);
         try { this.plans = new Plans(this); } catch (RuntimeException e) { throw e; } catch (Exception e) { throw new IllegalStateException("plans.json: " + e.getMessage(), e); }
+        this.billing = new Billing(this);
         this.gate = new AiGate(cfg.aiMaxConcurrent(), cfg.aiMaxPerAccount(), 20_000);
         this.notifier = new Notifier(this);
         this.transcriber = new Transcriber(cfg);
@@ -57,6 +60,7 @@ public final class App {
         this.chat = new Chat(this);
         this.scheduler = new Scheduler(this);
         this.radar = new RadarApi(this);
+        this.google = new GoogleCal(this);
         this.agenda = new AgendaApi(this);
         this.iris = new Iris(this);
     }
@@ -87,8 +91,10 @@ public final class App {
         new InsightsApi(this).routes(server);
         new ExtrasApi(this).routes(server);
         agenda.routes(server);
+        google.routes(server);
         iris.routes(server);
         plans.routes(server);
+        billing.routes(server);
         new ExportApi(this).routes(server);
         chat.routes(server);
         radar.routes(server);
@@ -99,6 +105,7 @@ public final class App {
                 try { Thread.sleep(600_000); } catch (InterruptedException e) { return; }
                 limiter.sweep(3_600_000);
                 auth.sweep();
+                try { billing.sweep(); } catch (RuntimeException e) { System.err.println("[planos] " + e); }
             }
         });
         return port;

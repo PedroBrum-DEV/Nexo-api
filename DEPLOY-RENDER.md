@@ -26,6 +26,7 @@ Render → nexo-api → Environment → `CORS_ORIGINS` = endereço da Vercel (ht
 | `CORS_ORIGINS` | endereço da Vercel |
 | `RESEND_API_KEY`, `MAIL_FROM` | opcionais |
 | `MEET_FALLBACK_LINK` ou `GOOGLE_*` | opcionais (link de reunião) |
+| `SIGNUP_PLAN`, `BILLING_ASAAS_KEY`, `BILLING_WEBHOOK_TOKEN`, `BILLING_EMAIL` | planos (veja o RUNBOOK) |
 | `WA_PROVIDER` | `simulated` (padrão do teste); `evolution` + `EVOLUTION_URL` + `EVOLUTION_KEY` depois |
 
 ## Neste modo de teste não há

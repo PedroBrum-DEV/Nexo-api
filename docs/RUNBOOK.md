@@ -78,8 +78,15 @@ O comando confere que o backup é um banco válido antes de gravar, e guarda o a
 
 Anthropic (`GET /api/usage` mostra tokens e custo estimado por conta, com `AI_PRICE_IN_PER_MTOK`/`AI_PRICE_OUT_PER_MTOK`), serviço de transcrição, e-mail (Resend), servidor, domínio e, se usar, a WhatsApp Business Platform da Meta.
 
-## Planos: como vender hoje (sem cobrança automática)
-1. O cliente se cadastra e cai no `DEFAULT_PLAN`.
-2. Você recebe o pagamento por fora (Pix, boleto) e define o plano: `curl -X POST $URL/api/admin/plan -H "x-admin-token: $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"document":"CPF_OU_CNPJ","plan":"profissional"}'`.
-3. Cliente que não pagou: volte para um plano menor da mesma forma (reduzir só funciona se o uso couber; senão a resposta diz quantos agentes excluir).
-4. Acompanhe quem passou do limite (aviso aos 80% e ao ultrapassar chega ao dono por e-mail e push; o atendimento não é bloqueado).
+## Planos: Free, upgrade e cobrança
+Toda conta nova começa no **Free** (`SIGNUP_PLAN`). Contas criadas antes desta versão seguem o `DEFAULT_PLAN`. Os limites ficam em `src/main/resources/plans.json`: contatos por dia, mensagens à Íris e buscas por mês. No limite, a API responde 429 com `code: plan_limit` e o app oferece o upgrade. Os contatos voltam à meia-noite; o resto, no dia 1º.
+
+**Com cobrança automática (Asaas)**
+1. Crie a chave de API no Asaas e preencha `BILLING_ASAAS_KEY`. Comece com a do sandbox (`$aact_hmlg_…`). Não use a `ASAAS_API_KEY`: ela cobra os clientes de quem usa o Radar.
+2. No Asaas, Integrações → Webhooks: URL `https://SUA-API/api/webhooks/plan`, um token de 32+ caracteres (o mesmo em `BILLING_WEBHOOK_TOKEN`) e os eventos de cobrança e de assinatura.
+3. A pessoa escolhe o plano, informa CPF ou CNPJ e paga por Pix, boleto ou cartão. O plano muda quando o Asaas confirma. Sem o webhook funciona igual, só que mais devagar: a API confere ao abrir a tela e de tempos em tempos.
+4. Regras: o preço de entrada vale para as 3 primeiras mensalidades da conta; subir de plano desconta os dias que sobraram; reduzir ou cancelar vale no fim do período pago; renovação sem pagamento volta ao Free 5 dias depois do vencimento; pagamento devolvido volta na hora.
+
+**Sem cobrança automática**
+1. O botão de upgrade guarda um pedido e manda um e-mail para `BILLING_EMAIL`. Veja todos: `curl $URL/api/admin/plan-requests -H "x-admin-token: $ADMIN_TOKEN"`.
+2. Depois de receber por fora, libere pelos meses pagos: `curl -X POST $URL/api/admin/plan -H "x-admin-token: $ADMIN_TOKEN" -H 'content-type: application/json' -d '{"email":"cliente@exemplo.com","plan":"profissional","months":1}'`. No fim do prazo a conta volta ao Free sozinha; repetir o comando soma mais meses.

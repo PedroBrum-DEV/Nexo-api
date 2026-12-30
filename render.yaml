@@ -44,8 +44,14 @@ services:
         sync: false
       - key: ASAAS_WEBHOOK_TOKEN # o mesmo token do webhook criado no Asaas (32+ caracteres)
         sync: false
-      - key: SIGNUP_OPEN         # painel particular: só a primeira conta (a sua) pode ser criada
-        value: "false"
+      - key: BILLING_ASAAS_KEY   # opcional: cobrança automática dos planos do Nexo (Pix, boleto e cartão). $aact_hmlg_… = sandbox
+        sync: false
+      - key: BILLING_WEBHOOK_TOKEN # o mesmo token do webhook dos planos criado no Asaas (32+ caracteres)
+        sync: false
+      - key: BILLING_EMAIL       # quem recebe os pedidos de upgrade enquanto a cobrança automática não está ligada (precisa do RESEND_API_KEY)
+        sync: false
+      - key: SIGNUP_OPEN         # true = qualquer pessoa cria conta (começa no plano de SIGNUP_PLAN); false = só a primeira conta
+        sync: false
       - key: RADAR_ACCOUNTS      # CPF/CNPJ (só números) de quem usa o Radar; vazio = todas as contas veem
         sync: false
       # --- fixos ---
@@ -57,7 +63,9 @@ services:
         value: openai/gpt-oss-120b   # o llama-3.3-70b-versatile foi desligado pela Groq em 16/08/2026
       - key: WA_PROVIDER         # simulated = sem WhatsApp real (testes pelo app). Troque para evolution quando a Evolution API estiver no ar
         value: simulated
-      - key: DEFAULT_PLAN        # período de testes: todos os recursos liberados
+      - key: SIGNUP_PLAN         # plano com que toda conta nova começa
+        value: free
+      - key: DEFAULT_PLAN        # contas criadas antes de existir plano por conta. Use free para elas também passarem ao Free
         value: empresa
       - key: PLAN_CHANGE_MODE
         value: admin

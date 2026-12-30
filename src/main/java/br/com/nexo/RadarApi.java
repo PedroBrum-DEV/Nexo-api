@@ -37,7 +37,7 @@ public final class RadarApi {
         this.places = Places.create(app.cfg);
         this.fetcher = SiteCheck.create(app.cfg, places.simulated());
         this.insta = Insta.create(app.cfg, places.simulated());
-        this.asaas = new Payments.Asaas(app.cfg);
+        this.asaas = new Payments.Asaas(app.cfg.asaasKey(), app.cfg.asaasBase());
         if (places instanceof Places.Google g) g.meter = this::take;
     }
 
@@ -123,6 +123,8 @@ public final class RadarApi {
         LocalDate today = LocalDate.now(app.zone);
         return (int) st.sentLog.stream().filter(t -> Instant.ofEpochMilli(t).atZone(app.zone).toLocalDate().equals(today)).count();
     }
+    /** Primeiros contatos feitos hoje pela conta. Chamar dentro de db.read/tx. */
+    int sentToday(String owner) { RadarState st = db.s().radar.get(owner); return st == null ? 0 : sentToday(st); }
     /** Explicação se agora está fora do horário comercial do primeiro contato; null se pode enviar. */
     private String outsideHours(RadarConfig cf) {
         ZonedDateTime now = ZonedDateTime.now(app.zone);
@@ -463,6 +465,7 @@ public final class RadarApi {
             RadarState st = state(d);
             if (st.searches.stream().anyMatch(x -> x.status.equals("running") && System.currentTimeMillis() - x.at < 300_000)) throw conflict("Já tem uma busca em andamento. Espere ela terminar.");
             if (db.s().prospects.values().stream().filter(p -> p.owner.equals(d)).count() >= 3000) throw conflict("Você chegou a 3.000 empresas no Radar. Descarte as que não interessam para buscar mais.");
+            app.plans.countSearch(c.user);
             RadarSearch x = new RadarSearch();
             x.id = "rs-" + Security.shortId(); x.cidade = cidade; x.bairro = bairro == null || bairro.isEmpty() ? null : bairro; x.nicho = nicho == null || nicho.isEmpty() ? null : nicho; x.at = System.currentTimeMillis();
             if (livre) { x.pedido = pedido; x.oferta = oferta == null || oferta.isEmpty() ? null : oferta; x.igMode = insta.mode(); if (x.oferta != null) st.config.offer = x.oferta; }
@@ -531,19 +534,19 @@ public final class RadarApi {
                 rs.status = "done"; rs.doneAt = System.currentTimeMillis();
             });
         } catch (NotUnderstood e) {
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = "Não entendi que empresas procurar. Diga o ramo ou o que você vende, por exemplo: academias com Instagram parado."; });
+            db.tx(() -> { app.plans.refundSearch(owner); rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = "Não entendi que empresas procurar. Diga o ramo ou o que você vende, por exemplo: academias com Instagram parado."; });
         } catch (Osm.Down e) {
             System.err.println("[radar] mapa fora: " + e.getCause());
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
+            db.tx(() -> { app.plans.refundSearch(owner); rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
         } catch (Osm.NotFound e) {
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
+            db.tx(() -> { app.plans.refundSearch(owner); rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = e.getMessage(); });
         } catch (Places.OverBudget e) {
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = "A cota gratuita do Google deste mês acabou. O Radar volta a buscar no dia 1º, sem nenhuma cobrança."; });
+            db.tx(() -> { app.plans.refundSearch(owner); rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = "A cota gratuita do Google deste mês acabou. O Radar volta a buscar no dia 1º, sem nenhuma cobrança."; });
         } catch (Exception e) {
             System.err.println("[radar] busca falhou: " + e);
             e.printStackTrace();
             String msg = String.valueOf(e.getMessage());
-            db.tx(() -> { rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = google() && (msg.contains("403") || msg.contains("401")) ? "O Google recusou a chave (confira GOOGLE_PLACES_API_KEY e se a Places API (New) está ativada)." : "A busca falhou (" + (msg.length() > 120 ? msg.substring(0, 120) : msg) + "). Tente de novo em 1 minuto."; });
+            db.tx(() -> { app.plans.refundSearch(owner); rs.status = "error"; rs.doneAt = System.currentTimeMillis(); rs.error = google() && (msg.contains("403") || msg.contains("401")) ? "O Google recusou a chave (confira GOOGLE_PLACES_API_KEY e se a Places API (New) está ativada)." : "A busca falhou (" + (msg.length() > 120 ? msg.substring(0, 120) : msg) + "). Tente de novo em 1 minuto."; });
         }
     }
 
@@ -659,7 +662,7 @@ public final class RadarApi {
             if (SENT.contains(p.status)) throw conflict("O primeiro contato com esta empresa já foi feito.");
             if (p.whatsapp == null) throw conflict("Informe o WhatsApp da empresa.");
             int perDay = app.plans.contactsPerDay(c.user, Integer.MAX_VALUE);
-            if (sentToday(st) >= perDay) throw new ApiException(429, "Você chegou ao limite de " + perDay + " primeiros contatos hoje. É o limite do plano " + app.plans.of(c.user).name() + ".");
+            if (sentToday(st) >= perDay) throw Plans.limit("Você usou os " + perDay + " primeiros contatos de hoje do plano " + app.plans.of(c.user).name() + ". Eles voltam à meia-noite.");
             long now = System.currentTimeMillis();
             if (msg != null && !msg.isBlank()) p.message = msg;
             p.status = "enviado"; p.sentAt = p.updatedAt = now; p.agentId = null; p.convId = null;
@@ -711,6 +714,7 @@ public final class RadarApi {
         Prospect p = db.tx(() -> {
             Prospect x = own(c);
             if (x.status.equals("preparando")) throw conflict("A IA já está pesquisando esta empresa.");
+            app.plans.checkIris(c.user, 0);
             if (x.status.equals("nao_contatar")) throw conflict("A empresa pediu para não ser contatada.");
             if (SENT.contains(x.status)) throw conflict("A mensagem já foi enviada para esta empresa.");
             if (x.fit != null) {
@@ -981,7 +985,10 @@ public final class RadarApi {
         if (hours != null) throw conflict(hours);
         RadarState st = db.read(() -> state(d));
         int perDay = db.read(() -> app.plans.contactsPerDay(c.user, cf.dailyLimit));
-        if (db.read(() -> sentToday(st)) >= perDay) throw new ApiException(429, "Você chegou ao limite de " + perDay + " primeiros contatos hoje. " + (perDay < cf.dailyLimit ? "É o limite do plano " + app.plans.of(c.user).name() + "." : "Isso protege o seu número de bloqueio."));
+        if (db.read(() -> sentToday(st)) >= perDay) {
+            if (perDay < cf.dailyLimit) throw Plans.limit("Você usou os " + perDay + " primeiros contatos de hoje do plano " + app.plans.of(c.user).name() + ". Eles voltam à meia-noite.");
+            throw new ApiException(429, "Você chegou ao limite de " + perDay + " primeiros contatos hoje. Isso protege o seu número de bloqueio.");
+        }
         long lastSent = db.read(() -> st.sentLog.isEmpty() ? 0L : st.sentLog.get(st.sentLog.size() - 1));
         if (System.currentTimeMillis() - lastSent < 20_000) throw new ApiException(429, "Espere alguns segundos entre um envio e outro.");
         if (app.limiter.limited("radar-send:" + d, 60, 3_600_000)) throw new ApiException(429, "Muitos envios nesta hora.");

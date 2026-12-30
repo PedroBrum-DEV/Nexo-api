@@ -36,6 +36,7 @@ public final class Chat {
         if (msg.length() > 2000) throw bad("Mensagem grande demais (máximo 2000 caracteres).");
         if (conv == null || !conv.matches("[\\w.:-]{1,64}")) conv = "default";
         if (app.limiter.limited("chat:" + c.user.document, 60, 60_000)) throw new ApiException(429, "Muitas mensagens em pouco tempo. Aguarde um instante.");
+        db.read(() -> { app.plans.checkIris(c.user, 0); return null; });
         Agent a = db.read(() -> AgentApi.own(db, c, id));
         // o painel testa sem efeito: nada vai para Agenda, Registros, Avisos ou integrações. "sandbox": false só nos testes automáticos.
         boolean sandbox = !Boolean.FALSE.equals(c.obj().get("sandbox"));

@@ -538,7 +538,9 @@ public class RadarTest {
         String agt = (String) call("POST", "/api/agents", tk, Map.of("name", "Bia", "area", "agendamento", "company", "Clínica", "prompt", "Clínica Sorriso.\n- Limpeza: R$ 150, dura 1 hora.\nAceitamos Pix e cartão.",
             "slots", Map.of("days", List.of(0, 1, 2, 3, 4, 5, 6), "start", 8, "end", 18, "step", 60))).o().get("id");
         check("reuniões vêm desligadas", !(boolean) m(m(call("GET", "/api/agents", tk, null).l().get(0)).get("settings")).get("meetings").equals(Map.of("enabled", true)));
-        String dd = String.format("%02d/%02d", java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo")).plusDays(2).getDayOfMonth(), java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo")).plusDays(2).getMonthValue());
+        java.time.LocalDate alvo = java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo")).plusDays(2);
+        while (Holidays.name(alvo) != null) alvo = alvo.plusDays(1);      // em feriado o agente recusa, e o teste é sobre outra coisa
+        String dd = String.format("%02d/%02d", alvo.getDayOfMonth(), alvo.getMonthValue());
         R pr1 = call("POST", "/api/chat", tk, Map.of("tenantId", agt, "conversationId", "p1", "message", "quero marcar " + dd + " às 10:00", "sandbox", true));
         check("pede confirmação antes de marcar: " + pr1.json(), String.valueOf(pr1.o().get("parts")).contains("É só responder sim"));
         R pr2 = call("POST", "/api/chat", tk, Map.of("tenantId", agt, "conversationId", "p1", "message", "sim", "sandbox", true));

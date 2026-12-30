@@ -126,6 +126,7 @@ public final class AuthApi {
             User u = new User();
             u.type = type; u.document = document; u.name = name.trim(); u.email = mail; u.birthDate = birth; u.hash = hash; u.createdAt = System.currentTimeMillis();
             if (!cpf) u.company = company.trim();
+            app.plans.start(u);
             db.s().users.put(document, u);
             return issue(u, newSession(u, c));
         });
@@ -144,6 +145,7 @@ public final class AuthApi {
             if (byEmail(mail) != null) throw conflict("Já existe uma conta com este e-mail. Entre ou recupere a senha.");
             User u = new User();
             u.type = "email"; u.document = "U" + Security.uuid().replace("-", "").substring(0, 23).toUpperCase(); u.name = name.trim(); u.email = mail; u.hash = hash; u.createdAt = System.currentTimeMillis();
+            app.plans.start(u);
             db.s().users.put(u.document, u);
             return issue(u, newSession(u, c));
         });
@@ -295,9 +297,11 @@ public final class AuthApi {
         if (app.limiter.limited("delete:" + c.user.document, 5, QUARTER)) throw new ApiException(429, "Muitas tentativas. Aguarde alguns minutos.");
         String pw = c.str("password");
         if (pw == null || !sec.checkPassword(pw, db.read(() -> c.user.hash))) throw forbidden("A senha não confere.");
+        app.billing.close(c.user);      // antes de apagar: ninguém continua pagando por uma conta que não existe
         List<Agent> mine = db.read(() -> db.s().agents.values().stream().filter(a -> a.owner.equals(c.user.document)).toList());
         for (Agent a : mine) { try { app.wa.remove(a); } catch (Exception e) { System.err.println("[whatsapp] não consegui remover a instância de " + a.id + ": " + e.getMessage()); } }
         String d = c.user.document;
+        app.google.unlink(d);
         db.tx(() -> {
             var s = db.s();
             s.agents.values().removeIf(x -> x.owner.equals(d));
@@ -344,6 +348,7 @@ public final class AuthApi {
             m.put("irisChats", s.irisChats.values().stream().filter(x -> x.owner.equals(d)).toList());
             m.put("irisDocuments", s.irisDocs.values().stream().filter(x -> x.owner.equals(d)).toList());
             m.put("meetings", s.meetings.values().stream().filter(x -> x.owner.equals(d)).toList());
+            GoogleLink g = s.googleLinks.get(d); m.put("googleCalendar", g == null ? null : Map.of("email", String.valueOf(g.email), "connectedAt", iso(g.at)));
             return m;
         });
         c.json(200, out);

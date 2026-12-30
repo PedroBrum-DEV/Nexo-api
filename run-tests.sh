@@ -13,3 +13,6 @@ java -cp out:out-test br.com.nexo.RadarTest
 java -cp out:out-test br.com.nexo.PedidoTest
 java -cp out:out-test br.com.nexo.IrisTest
 java -cp out:out-test br.com.nexo.LoadTest
+java -cp out:out-test br.com.nexo.GroqTest
+java -cp out:out-test br.com.nexo.GoogleTest
+java -cp out:out-test br.com.nexo.PlanTest

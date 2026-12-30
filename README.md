@@ -27,7 +27,8 @@ Aponte o front para ele: `EXPO_PUBLIC_API_URL=https://SUA-API` no repositório `
 | `TOKEN_TTL_DAYS` | 7 | validade da sessão |
 | `TZ_NAME` | America/Sao_Paulo | fuso dos horários de agendamento |
 | `MAX_AGENTS` | 20 | agentes por conta |
-| `DEFAULT_PLAN` · `PLAN_CHANGE_MODE` · `ADMIN_TOKEN` · `PLANS_FILE` | basico · admin · vazio · plans.json embutido | Planos. `PLAN_CHANGE_MODE=admin`: só a equipe sobe o plano (`POST /api/admin/plan` com `x-admin-token`); reduzir é sempre permitido se o uso couber. `self`: o cliente sobe sozinho (só use com cobrança ligada). `contactsPerDay` limita os primeiros contatos do Radar por dia. Passar do limite de conversas **avisa, não bloqueia**. **Não há cobrança**: Pix/cartão/assinatura ainda precisam ser integrados. |
+| `SIGNUP_PLAN` · `DEFAULT_PLAN` · `PLAN_CHANGE_MODE` · `ADMIN_TOKEN` · `PLANS_FILE` | free · basico · admin · vazio · plans.json embutido | Planos. Conta nova começa no `SIGNUP_PLAN`; `DEFAULT_PLAN` vale para as contas antigas. Sem cobrança ligada, `admin` manda o upgrade para a equipe e `self` libera na hora. Veja o RUNBOOK. |
+| `BILLING_ASAAS_KEY` · `BILLING_WEBHOOK_TOKEN` · `BILLING_EMAIL` | vazio | Cobrança dos planos do Nexo pelo Asaas (separada da `ASAAS_API_KEY`) e quem recebe os pedidos de upgrade. |
 | `AI_PROVIDER` · `GROQ_API_KEY` · `GROQ_MODEL` · `GROQ_VISION_MODEL` | vazio · vazio · llama-3.3-70b-versatile · llama-4-scout | IA gratuita para começar (Groq). `AI_PROVIDER` = groq, anthropic ou rules; vazio usa a primeira chave existente. **Os nomes de modelo vêm de memória: confirme no console do Groq.** Troca para o Claude pago = definir `ANTHROPIC_API_KEY` e `AI_PROVIDER=anthropic`. |
 | `ANTHROPIC_API_KEY` · `ANTHROPIC_MODEL` | vazio · claude-sonnet-5-5 | IA de verdade. Sem a chave, um respondedor simples por regras |
 | `RESEND_API_KEY` · `MAIL_FROM` | vazio | e-mails (código de recuperação, aviso de troca de senha). Sem a chave, saem no console |
@@ -46,6 +47,7 @@ Aponte o front para ele: `EXPO_PUBLIC_API_URL=https://SUA-API` no repositório `
 | `WA_PROVIDER` | `simulated` | `simulated` ou `evolution` |
 | `EVOLUTION_URL` · `EVOLUTION_KEY` | vazio | Evolution API (quando `WA_PROVIDER=evolution`) |
 | `GOOGLE_PLACES_API_KEY` | vazio | **Radar**: busca de empresas no Google Places (Text Search, API nova). Ative a "Places API (New)" no Google Cloud. Sem a chave, o Radar roda **simulado** (empresas fictícias). |
+| `GOOGLE_CLIENT_ID` · `GOOGLE_CLIENT_SECRET` | vazio | **Agenda**: cada pessoa conecta o próprio Google Agenda. Cliente OAuth do tipo "Aplicativo da Web", com `https://SEU-SITE/google` como URI de redirecionamento e a Google Calendar API ativada. Rode `db/supabase/006_google_agenda.sql`. |
 | `GOOGLE_FREE_TEXT` · `GOOGLE_FREE_PHOTOS` · `GOOGLE_FREE_DETAILS` | 900 · 900 · 4500 | Teto mensal de chamadas ao Google, **abaixo da cota gratuita** (1.000 · 1.000 · 5.000). Chegou no teto, o Radar para de chamar o Google até o dia 1º. `0` = sem teto (pode gerar cobrança). Veja "Google Places sem custo" abaixo |
 | `ASAAS_API_KEY` · `ASAAS_WEBHOOK_TOKEN` | vazio | Cobrança por boleto/Pix com baixa automática (Asaas). Chave `$aact_hmlg_…` = sandbox. `ASAAS_BASE_URL` só para testes |
 | `SIGNUP_OPEN` | true | `false` = painel particular: só a primeira conta (e as de `RADAR_ACCOUNTS`) pode se cadastrar |
@@ -192,7 +194,7 @@ Na configuração do Radar, a seção **Negociação** define até onde a IA pod
 O app é o seu painel: administrar a IA, acompanhar as reuniões e os negócios fechados com os valores.
 - **Início**: vendas do mês (fechado, recebido, comprovantes a conferir) e as próximas reuniões.
 - **Vendas** (`GET /api/radar/sales?month=AAAA-MM`): cada negócio fechado com o valor e a situação do dinheiro (pago, comprovante a conferir, aguardando comprovante), os últimos 6 meses, o funil do Radar e a planilha (`format=csv`).
-- **Só a sua conta**: com `SIGNUP_OPEN=false` (já no `render.yaml`), ninguém mais consegue criar conta no seu endereço público; só a primeira conta (a sua) e os documentos de `RADAR_ACCOUNTS`.
+- **Só a sua conta**: com `SIGNUP_OPEN=false` no Render, ninguém mais consegue criar conta no seu endereço público; só a primeira conta (a sua) e os documentos de `RADAR_ACCOUNTS`.
 
 ### Cobrança (Pix e boleto) e "só empresas do Radar"
 

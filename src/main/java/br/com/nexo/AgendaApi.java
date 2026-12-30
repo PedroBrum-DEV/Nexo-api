@@ -18,10 +18,11 @@ public final class AgendaApi {
 
     public void routes(Server s) {
         s.get("/api/appointments", true, this::list);
+        s.get("/api/agenda", true, this::agenda);
         s.get("/api/meetings", true, this::meetings);
         s.post("/api/meetings", true, c -> { Meeting m = new Meeting(); fill(c, m, true); c.json(201, view(add(c.user.document, m, false))); });
-        s.put("/api/meetings/:id", true, c -> c.json(200, db.tx(() -> { Meeting m = own(c).copy(); fill(c, m, false); m.updatedAt = System.currentTimeMillis(); db.s().meetings.put(m.id, m); return view(m); })));
-        s.delete("/api/meetings/:id", true, c -> { db.tx(() -> { db.s().meetings.remove(own(c).id); }); c.empty(204); });
+        s.put("/api/meetings/:id", true, c -> { Object o = db.tx(() -> { Meeting m = own(c).copy(); fill(c, m, false); m.updatedAt = Math.max(System.currentTimeMillis(), m.updatedAt + 1); db.s().meetings.put(m.id, m); return view(m); }); app.google.push(c.user.document, c.params.get("id")); c.json(200, o); });
+        s.delete("/api/meetings/:id", true, c -> { db.tx(() -> { db.s().meetings.remove(own(c).id); }); app.google.drop(c.user.document, c.params.get("id")); c.empty(204); });
     }
 
     // ------------------------------------------------------------------ reuniões do usuário
@@ -66,7 +67,18 @@ public final class AgendaApi {
             if (db.s().meetings.values().stream().filter(x -> x.owner.equals(owner)).count() >= 2000) throw conflict("Agenda cheia: apague reuniões antigas.");
             db.s().meetings.put(m.id, m);
         });
+        app.google.push(owner, m.id);
         return m;
+    }
+    /** Calendário: reuniões do Nexo e, com o Google conectado, os outros compromissos da pessoa no período (até 62 dias). */
+    private void agenda(Ctx c) {
+        long today = LocalDate.now(app.zone).atStartOfDay(app.zone).toInstant().toEpochMilli();
+        long from = day(c.query.get("from"), false, today), to = day(c.query.get("to"), true, from + 42L * 86_400_000L);
+        if (to <= from || to - from > 63L * 86_400_000L) throw bad("Peça no máximo 62 dias por vez.");
+        Map<String, Object> google = app.google.status(c.user.document);
+        List<Map<String, Object>> events = app.google.pull(c.user.document, from, to, google);   // antes de ler: acerta o que mudou no Google
+        Object mine = db.read(() -> db.s().meetings.values().stream().filter(m -> m.owner.equals(c.user.document) && m.startAt + m.durMin * 60_000L > from && m.startAt <= to).sorted(Comparator.comparingLong(m -> m.startAt)).limit(500).map(this::view).toList());
+        c.json(200, Map.of("meetings", mine, "events", events, "google", google));
     }
     private void meetings(Ctx c) {
         long today = LocalDate.now(app.zone).atStartOfDay(app.zone).toInstant().toEpochMilli();

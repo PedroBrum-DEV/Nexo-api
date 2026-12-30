@@ -53,6 +53,9 @@ public final class Config {
     public String googleCalendarId() { return str("GOOGLE_CALENDAR_ID", "primary"); }
     public String googleTokenUrl() { return str("GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token"); }
     public String googleApiBase() { return str("GOOGLE_API_BASE", "https://www.googleapis.com/calendar/v3"); }
+    /** Página de permissão do Google, usada quando cada pessoa conecta a própria agenda (só precisa de GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET). */
+    public String googleAuthUrl() { return str("GOOGLE_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth"); }
+    public String googleRevokeUrl() { return str("GOOGLE_REVOKE_URL", "https://oauth2.googleapis.com/revoke"); }
     public boolean googleOn() { return !googleClientId().isEmpty() && !googleClientSecret().isEmpty() && !googleRefreshToken().isEmpty(); }
     /** Sala fixa (https) usada quando o Google Agenda não está ligado ou falha e o agente não tem link próprio. */
     public String meetFallbackLink() { return str("MEET_FALLBACK_LINK", ""); }
@@ -74,7 +77,16 @@ public final class Config {
     public String backupDir() { return str("BACKUP_DIR", "data/backups"); }
     public int backupEveryMin() { return num("BACKUP_EVERY_MIN", 360); }
     public int backupKeep() { return num("BACKUP_KEEP", 28); }
+    /** Plano das contas antigas, criadas antes de existir plano por conta. As novas começam no SIGNUP_PLAN. */
     public String defaultPlan() { return str("DEFAULT_PLAN", "basico"); }
+    /** Plano com que toda conta nova começa. Vazio = o Free. */
+    public String signupPlan() { return str("SIGNUP_PLAN", ""); }
+    /** Cobrança dos planos do Nexo pelo Asaas. É separada da ASAAS_API_KEY, que cobra os clientes de quem usa o Radar. Chave $aact_hmlg_… usa o sandbox. */
+    public String billingKey() { return str("BILLING_ASAAS_KEY", ""); }
+    public String billingBase() { return str("BILLING_ASAAS_BASE_URL", ""); }
+    public String billingWebhookToken() { return str("BILLING_WEBHOOK_TOKEN", ""); }
+    /** Quem recebe os pedidos de upgrade enquanto a cobrança automática não está ligada. */
+    public String billingEmail() { return str("BILLING_EMAIL", ""); }
     public String plansFile() { return str("PLANS_FILE", ""); }
     public String adminToken() { return str("ADMIN_TOKEN", ""); }
     /** admin = só você troca para plano maior (use enquanto não há cobrança); self = o próprio cliente troca. Reduzir o plano é sempre permitido. */

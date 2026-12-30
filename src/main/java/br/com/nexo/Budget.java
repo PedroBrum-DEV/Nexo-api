@@ -15,7 +15,7 @@ public final class Budget {
     private String month() { return YearMonth.now(app.zone).toString(); }
 
     /** Chamar dentro de tx. */
-    private Usage roll(User u) {
+    Usage roll(User u) {
         if (!month().equals(u.usage.month)) { u.usage = new Usage(); u.usage.month = month(); }
         return u.usage;
     }
